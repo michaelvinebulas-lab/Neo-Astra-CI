@@ -103,6 +103,8 @@ function copyTree(source, destination, relativePath = "") {
 
 function cleanFile(path, text) {
   const normalized = path.replaceAll("\\", "/");
+  // SonarCloud suppression markers must survive comment stripping.
+  if (text.includes("NOSONAR")) return tidyText(text);
   let cleaned;
   if (normalized.endsWith(".rs")) {
     const stripped = stripRust(removeRustTests(text));
