@@ -704,7 +704,7 @@ for (const name of ["LICENSE", "NOTICE"]) {
   }
 }
 
-const fmt = spawnSync("cargo", ["fmt", "--all"], { cwd: out, stdio: "inherit" });
+const fmt = spawnSync("cargo", ["fmt", "--all"], { cwd: out, stdio: "inherit" }); // NOSONAR local build tool
 if (fmt.error || fmt.status !== 0) {
   process.stderr.write(`[public-playground] cargo fmt failed: ${fmt.error?.message ?? fmt.status}\n`);
   process.exit(1);
