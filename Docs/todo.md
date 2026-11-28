@@ -301,9 +301,10 @@ all three backends before implementation starts.
       codegen explicitly; add serialization contract tests.
 - [x] Update `spec-v0.2.md` after the features were implemented and gated.
 
-## 1.2.0 - browser playground
+## 1.2.0 - browser playground (released)
 
-The native CLI replacement moved to the `1.0.1` section above.
+The native CLI replacement moved to the `1.0.1` section above. Items still open
+here were carried into `1.3.0` with the pillar proofs, not dropped.
 
 ### Core bridge
 
@@ -355,7 +356,58 @@ The native CLI replacement moved to the `1.0.1` section above.
 - [ ] Works in current Chrome, Firefox, Safari, and Edge.
 - [ ] Static hosting and README are live; a privacy note remains open.
 
-## 1.3.0 - high-level mode
+## 1.3.0 - vision pillars
+
+One release per founding pillar, worked one at a time from
+`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; the rest are
+scheduled here.
+
+### PV-02 — modes as capabilities
+
+- [ ] Add the core library, web consumer, system consumer, and widening fixture.
+- [ ] Snapshot `astra explain` reason trees and verify a silent widening fails.
+
+### PV-03 — semantic policies
+
+- [ ] Audit `math.integers` and `strings.model` backend coverage.
+- [ ] Add the three-policy fixture matrix and verify modes stay unchanged.
+
+### PV-04 — GC + manual memory
+
+- [ ] Add managed/manual fixtures, JS rejection, GC stress parity, and the
+      `NS6002` boundary fixture.
+
+### PV-05 — structured concurrency
+
+- [ ] Add tasks/channels and detached-task fixtures; verify native and JS
+      results and document the Web Worker mapping.
+
+### PV-06 — polymorphic FFI
+
+- [ ] Add one foreign module with native C ABI and TS ESM bindings; verify the
+      same stdout on both targets and a missing-mapping rejection.
+
+### PV-07 — NoPM
+
+- [ ] Verify lockfile parity with native `nopm` fixtures and add the
+      publish/install/lock round-trip.
+
+### PV-08 — Nova parity
+
+- [ ] Diff Nova stdout and diagnostic codes/spans/hints against the compiler for
+      the shared fixture set.
+
+### PV-09 — explainability
+
+- [ ] Add JSON snapshots for `check`, `ast`, and `explain`; package the LSP and
+      verify parity with the CLI.
+- [ ] Run the PV-01 parity check from a real browser playground worker (the
+      1.2.0 check used the Wasm bridge plus shared codegen).
+- [ ] Close the remaining 1.2.0 open items: allocation soak, line/column and
+      click-to-cursor diagnostics, URL state, generated-code download, output
+      capping, CSP, cross-browser checks, size budget, and privacy note.
+
+## 1.4.0 - high-level mode
 
 - [ ] Write the language section: the new mode, the low-level surface it
       removes, and the conveniences it adds.
@@ -404,14 +456,11 @@ One release per surface, in the order taken up:
 - [ ] Remote/hosted playground compilation (out of scope unless explicitly
       enabled).
 
-## PV-01 — semantic contract proof
+## PV-01 — semantic contract proof (proven)
 
 - [x] Prove one observable contract across JS, TS, native, and Nova with
       `conformance/vision/pv01-contract.ns`, the frozen wrapping/utf8 manifests,
       and `conformance/vision/run-pv01.mjs` (evidence: `pv01-report.md`).
-- [ ] Run the parity check from a real browser playground worker. The current
-      check uses the Wasm compiler bridge plus the shared `codegen-js` backend;
-      the worker UI is part of the 1.2.0 playground work.
 
 ## Housekeeping
 

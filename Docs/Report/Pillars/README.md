@@ -23,15 +23,15 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
 
 | Code | Pillar | Status | Release target |
 |---|---|---|---|
-| `PV-01` | One semantic contract | Proven | TBD |
-| `PV-02` | Modes as capabilities | Partial | TBD |
-| `PV-03` | Semantic policies | Unproven | TBD |
-| `PV-04` | GC + manual memory | Partial | TBD |
-| `PV-05` | Structured concurrency | Partial | TBD |
-| `PV-06` | Polymorphic FFI | Partial | TBD |
-| `PV-07` | NoPM | Partial | TBD |
-| `PV-08` | Nova parity | Unproven | TBD |
-| `PV-09` | Explainability | Strong-ish | TBD |
+| `PV-01` | One semantic contract | Proven | `1.2.0` |
+| `PV-02` | Modes as capabilities | Partial | `1.3.0` |
+| `PV-03` | Semantic policies | Unproven | `1.3.0` |
+| `PV-04` | GC + manual memory | Partial | `1.3.0` |
+| `PV-05` | Structured concurrency | Partial | `1.3.0` |
+| `PV-06` | Polymorphic FFI | Partial | `1.3.0` |
+| `PV-07` | NoPM | Partial | `1.3.0` |
+| `PV-08` | Nova parity | Unproven | `1.3.0` |
+| `PV-09` | Explainability | Strong-ish | `1.3.0` |
 
 ## Rules
 
@@ -40,6 +40,6 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
 3. When a proof passes, update its status, record the evidence, and add a link to the conformance case.
 4. When a proof fails because of a real gap, the gap goes into `Docs/todo.md` under the pillar code, not into a vague “later” list.
 
-## Relationship to 1.2
+## Relationship to releases
 
-`1.2.0` (browser playground) is the first **frontend/tooling** proof. It covers the tooling half of `PV-09` and part of `PV-07`. It does not close `PV-01` through `PV-08`. See [`../Playground-v1.2.md`](../Playground-v1.2.md).
+`1.2.0` (browser playground) was the first **frontend/tooling** proof. It closed `PV-01` and covered part of `PV-07` and `PV-09`. `1.3.0` is the pillar release: the remaining codes are taken up in order, one proof at a time, and a code is closed only when its gate passes on every named target. See [`../Playground-v1.2.md`](../Playground-v1.2.md) for the prior release and `Docs/todo.md` for the active queue.

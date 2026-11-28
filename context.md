@@ -4,8 +4,8 @@
 **Working copy:** `C:\Projects\Neo Astra`
 **Branch:** private `master` at the `1.2.0` release bump (pushed to `ci` = `michaelvinebulas-lab/Neo-Astra-CI`); public `master` is `6671392` (PR #12)
 **Published release:** `1.2.0` (tag `v1.2.0` -> public `6671392`)
-**Next release:** none queued; `1.3.0` high mode remains planned
-**Current state:** `1.2.0` is published on GitHub and npm with four provenance-signed packages and three archives. Playground repo `luminousvalentine-cell/Neo-Astra-Playground` is at `97a8e0b`, tagged `v1.2.0`, Pages live at `https://luminousvalentine-cell.github.io/Neo-Astra-Playground/`. S0-S8 of the playground plan are complete; the remaining verification items (S3 parity, S4 migration pairs, S5 byte-parity, S6 runaway loops, S7 lockfile fixtures) stay tracked in `Docs/todo.md` and the plan.
+**Next release:** `1.3.0` - vision pillars (`Docs/Report/Pillars/`); high mode moves to `1.4.0`
+**Current state:** `1.2.0` is published on GitHub and npm with four provenance-signed packages and three archives. Playground repo `luminousvalentine-cell/Neo-Astra-Playground` is at `97a8e0b`, tagged `v1.2.0`, Pages live at `https://luminousvalentine-cell.github.io/Neo-Astra-Playground/`. S0-S8 of the playground plan are complete; the remaining verification gaps are scheduled into `1.3.0` as the pillar proofs, tracked in `Docs/todo.md` and `Docs/Report/Pillars/README.md`.
 
 This file is a handoff snapshot, not a normative spec. Read the linked documents
 for detail. Update this file when the working state changes materially.

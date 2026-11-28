@@ -131,7 +131,18 @@ new edition gate or an additive release.
   [`Report/Pillars/`](Report/Pillars/README.md).
 - Plan: [`Report/Playground-v1.2.md`](Report/Playground-v1.2.md).
 
-### 1.3.0 - High-level mode
+### 1.3.0 - Vision pillars
+
+- One release per founding pillar until each has an executable proof. Work is
+  tracked in [`Report/Pillars/`](Report/Pillars/README.md), one file per pillar
+  with a stable code (`PV-01` … `PV-09`).
+- `PV-01` was proven during `1.2.0`. `1.3.0` takes up the remaining pillars in
+  code order: modes, semantic policies, memory, concurrency, FFI, NoPM, Nova
+  parity, and explainability.
+- A pillar is closed only when its proof program passes on every target its
+  promise names; gaps go into `Docs/todo.md` under the pillar code.
+
+### 1.4.0 - High-level mode
 
 - A `high` mode that reads like a high-level language: no manual memory,
   pointers, regions, FFI, or script interop; top-level statements, an implicit
