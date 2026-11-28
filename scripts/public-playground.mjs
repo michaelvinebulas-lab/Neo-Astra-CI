@@ -108,42 +108,51 @@ function readRegex(text, start) {
   return undefined;
 }
 
+function lineCommentEnd(text, start) {
+  let i = start + 2;
+  while (i < text.length && text[i] !== "\n") i++;
+  return i;
+}
+
+function blockComment(text, start) {
+  let i = start + 2;
+  let replacement = " ";
+  while (i < text.length) {
+    if (text[i] === "*" && text[i + 1] === "/") {
+      return { end: i + 2, replacement };
+    }
+    if (text[i] === "\n") replacement += "\n";
+    i++;
+  }
+  return { end: text.length, replacement };
+}
+
+function copyQuoted(text, start, quote) {
+  const end = readQuoted(text, start, quote);
+  return { end, chunk: text.slice(start, end) };
+}
+
 function stripJs(text) {
   let result = "";
   let i = 0;
   let regexAllowed = true;
   while (i < text.length) {
     const c = text[i];
-    if (c === '"' || c === "'") {
-      const end = readQuoted(text, i, c);
-      result += text.slice(i, end);
-      i = end;
-      regexAllowed = false;
-      continue;
-    }
-    if (c === "`") {
-      const end = readTemplate(text, i);
+    if (c === '"' || c === "'" || c === "`") {
+      const end = c === "`" ? readTemplate(text, i) : readQuoted(text, i, c);
       result += text.slice(i, end);
       i = end;
       regexAllowed = false;
       continue;
     }
     if (c === "/" && text[i + 1] === "/") {
-      i += 2;
-      while (i < text.length && text[i] !== "\n") i++;
+      i = lineCommentEnd(text, i);
       continue;
     }
     if (c === "/" && text[i + 1] === "*") {
-      i += 2;
-      result += " ";
-      while (i < text.length) {
-        if (text[i] === "*" && text[i + 1] === "/") {
-          i += 2;
-          break;
-        }
-        if (text[i] === "\n") result += "\n";
-        i++;
-      }
+      const comment = blockComment(text, i);
+      result += comment.replacement;
+      i = comment.end;
       continue;
     }
     if (c === "/" && regexAllowed) {
@@ -238,38 +247,19 @@ function stripCComments(text) {
   while (i < text.length) {
     const c = text[i];
     if (c === '"' || c === "'") {
-      const quote = c;
-      result += c;
-      i++;
-      while (i < text.length) {
-        const current = text[i];
-        result += current;
-        i++;
-        if (current === "\\" && i < text.length) {
-          result += text[i];
-          i++;
-          continue;
-        }
-        if (current === quote) break;
-      }
+      const end = readQuoted(text, i, c);
+      result += text.slice(i, end);
+      i = end;
       continue;
     }
     if (c === "/" && text[i + 1] === "/") {
-      i += 2;
-      while (i < text.length && text[i] !== "\n") i++;
+      i = lineCommentEnd(text, i);
       continue;
     }
     if (c === "/" && text[i + 1] === "*") {
-      i += 2;
-      result += " ";
-      while (i < text.length) {
-        if (text[i] === "*" && text[i + 1] === "/") {
-          i += 2;
-          break;
-        }
-        if (text[i] === "\n") result += "\n";
-        i++;
-      }
+      const comment = blockComment(text, i);
+      result += comment.replacement;
+      i = comment.end;
       continue;
     }
     result += c;
@@ -310,20 +300,9 @@ function stripHashComments(text) {
   while (i < text.length) {
     const c = text[i];
     if (c === '"' || c === "'") {
-      const quote = c;
-      result += c;
-      i++;
-      while (i < text.length) {
-        const current = text[i];
-        result += current;
-        i++;
-        if (current === "\\" && i < text.length) {
-          result += text[i];
-          i++;
-          continue;
-        }
-        if (current === quote) break;
-      }
+      const end = readQuoted(text, i, c);
+      result += text.slice(i, end);
+      i = end;
       continue;
     }
     if (c === "#") {
