@@ -37,12 +37,27 @@ const tsPackages = [
 ];
 
 function tidyText(text) {
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/^\n+/, "")
-    .replace(/\n+$/, "\n");
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const trimmed = lines.map((line) => {
+    let end = line.length;
+    while (end > 0 && (line[end - 1] === " " || line[end - 1] === "\t")) end--;
+    return line.slice(0, end);
+  });
+  const collapsed = [];
+  let previousBlank = false;
+  for (const line of trimmed) {
+    if (line === "") {
+      if (previousBlank) continue;
+      previousBlank = true;
+    } else {
+      previousBlank = false;
+    }
+    collapsed.push(line);
+  }
+  while (collapsed.length > 0 && collapsed[0] === "") collapsed.shift();
+  while (collapsed.length > 0 && collapsed[collapsed.length - 1] === "") collapsed.pop();
+  if (collapsed.length === 0) return "";
+  return `${collapsed.join("\n")}\n`;
 }
 
 function readQuoted(text, start, quote) {
@@ -695,11 +710,11 @@ if (fmt.error || fmt.status !== 0) {
   process.exit(1);
 }
 
-const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const npmCli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
 const npm = spawnSync(
-  npmCommand,
-  ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"],
-  { cwd: out, stdio: "inherit", shell: process.platform === "win32" },
+  process.execPath,
+  [npmCli, "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"],
+  { cwd: out, stdio: "inherit" },
 );
 if (npm.error || npm.status !== 0) {
   process.stderr.write(`[public-playground] npm lockfile generation failed: ${npm.error?.message ?? npm.status}\n`);
