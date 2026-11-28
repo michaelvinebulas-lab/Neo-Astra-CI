@@ -85,9 +85,9 @@ Mark items `[x]` only when the stated evidence exists. Do not mark a slice done 
 - [x] Lockstep bump all tracked packages to `1.2.0`.
 - [x] Update root CHANGELOG, public overlay docs, roadmap, todo, state, and context.
 - [x] Verify `npm run verify` and native parity 15/15 on the release tree.
-- [ ] Regenerate the sanitized source tree and open a public PR.
-- [ ] Complete the release checklist and publish `v1.2.0` artifacts.
-- [ ] Tag the playground repo `v1.2.0` and verify Pages serves it.
+- [x] Regenerate the sanitized source tree and merge public PR #12.
+- [x] Publish `v1.2.0`: release run `46175573248`, three archives plus `.sha256`, four npm packages with SLSA provenance.
+- [x] Tag the playground repo `v1.2.0` and verify Pages serves it.
 - [ ] Mark this plan `Released` and check off every item above.
 **Release:** `1.2.0` (lockstep with the compiler)
 **Public repo:** `luminousvalentine-cell/Neo-Astra-Playground` (to be created after this plan is approved)
