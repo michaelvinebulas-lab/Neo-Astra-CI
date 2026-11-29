@@ -1,0 +1,18 @@
+// PV-05 passing fixture. Channel errors are handled explicitly with `match`
+// rather than postfix `!`: the C backend currently miscompiles error propagation
+// inside a spawn body, which is recorded as an open gap in the pillar file.
+module app.main
+
+pub fn main() {
+    let channel = Channel.create<str>()
+    spawn || {
+        match channel.send("hello") {
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    match channel.receive() {
+        Ok(message) => println(message)
+        Err(_) => println("error")
+    }
+}

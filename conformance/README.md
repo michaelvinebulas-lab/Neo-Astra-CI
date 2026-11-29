@@ -119,6 +119,8 @@ divergence, so it can run in CI or by hand:
   build metadata snapshots, explicit traps/rejections, and an unchanged mode tree.
 - `node conformance/vision/run-pv04.mjs` — managed/manual parity on native, JS/TS
   `NS8003` rejection, GC-stress output diff, and the `NS6002` boundary.
+- `node conformance/vision/run-pv05.mjs` — **PARTIAL** (exits 1): scoped-task/channel
+  parity and `NS4019` rejection, with Web Worker and cancellation gaps recorded.
 
 ## Negative cases
 
