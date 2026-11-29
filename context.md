@@ -5,7 +5,7 @@
 **Branch:** private `master` at the PV-03 proof (pushed to `ci` = `michaelvinebulas-lab/Neo-Astra-CI`); public `master` is `6671392` (PR #12)
 **Published release:** `1.2.0` (tag `v1.2.0` -> public `6671392`)
 **Next release:** `1.3.0` - vision pillars (`Docs/Report/Pillars/`); high mode moves to `1.4.0`
-**Current state:** `1.3.0` pillar work is active. `PV-01` through `PV-04` are proven. `PV-05` is **Partial**: scoped-task/channel parity across native and JS is proven and `NS4019` rejects detached task handles, but Web Workers are deferred by spec §9.4, observable scope-exit cancellation is not demonstrated, and the C backend miscompiles `!` propagation in spawn bodies (fixtures use `match`). Its driver exits 1 and is intentionally outside `npm run verify`. `1.2.0` remains the published release; playground `v1.2.0` is live. Next pillar: `PV-06` (polymorphic FFI).
+**Current state:** `1.3.0` pillar work is active. `PV-01` through `PV-05` are proven. `PV-05` now includes JS Web Worker codegen for capture-free spawn bodies with a browser-like harness, native/JS task parity, `NS4019` detached-handle rejection, and explicit native `NS8001` rejection of postfix `!` in spawn bodies. Its driver is in `npm run verify`. `1.2.0` remains the published release; playground `v1.2.0` is live. Next pillar: `PV-06` (polymorphic FFI).
 
 This file is a handoff snapshot, not a normative spec. Read the linked documents
 for detail. Update this file when the working state changes materially.

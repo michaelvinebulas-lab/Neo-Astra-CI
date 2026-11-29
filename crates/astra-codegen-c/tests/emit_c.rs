@@ -742,6 +742,36 @@ pub fn main() -> i32 {
 }
 
 #[test]
+fn spawn_body_postfix_propagation_is_rejected_explicitly() {
+    use astra_core::checker::check_resolved;
+    use astra_core::parser::parse;
+
+    let src = r#"
+pub fn main() -> () ! ChannelError {
+    let channel = Channel.create<str>()
+    spawn || {
+        channel.send("hello")!
+    }
+}
+"#;
+    let module = parse(src).expect("parse failed");
+    let resolved = resolve_module(&module).expect("resolve failed");
+    let checked = check_resolved(&module, &resolved, CheckOptions::new(Mode::System))
+        .expect("type check failed");
+    let c_module = CModule {
+        name: checked.module.name.clone(),
+        ast: module,
+        hir: checked.module,
+        annotations: checked.annotations,
+        manual_memory_scopes: checked.manual_memory_scopes,
+        integer_policy: IntegerPolicy::Wrapping,
+    };
+    let error = generate(&c_module).expect_err("spawn propagate must be rejected");
+    assert_eq!(error.code, "NS8001");
+    assert!(error.message.contains("spawn body"), "{error:?}");
+}
+
+#[test]
 fn manual_memory_requires_system_mode_in_checker() {
     use astra_capabilities::Mode;
     use astra_core::checker::CheckOptions;

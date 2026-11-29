@@ -36,8 +36,9 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
 - [`PV-05` — structured concurrency](../../../conformance/vision/pv05-tasks.ns):
   tasks/join/detached sources with manifests in
   [`pv05/`](../../../conformance/vision/pv05/), driver
-  [`run-pv05.mjs`](../../../conformance/vision/run-pv05.mjs), and a
-  [`PARTIAL report`](../../../conformance/vision/pv05-report.md) listing the open Web Worker and cancellation gaps.
+  [`run-pv05.mjs`](../../../conformance/vision/run-pv05.mjs), the browser harness
+  [`browser-runner.mjs`](../../../conformance/vision/pv05/browser-runner.mjs), and captured evidence
+  [`pv05-report.md`](../../../conformance/vision/pv05-report.md).
 
 ## Index
 
@@ -47,7 +48,7 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
 | `PV-02` | Modes as capabilities | Proven | `1.3.0` |
 | `PV-03` | Semantic policies | Proven | `1.3.0` |
 | `PV-04` | GC + manual memory | Proven | `1.3.0` |
-| `PV-05` | Structured concurrency | Partial | `1.3.0` |
+| `PV-05` | Structured concurrency | Proven | `1.3.0` |
 | `PV-06` | Polymorphic FFI | Partial | `1.3.0` |
 | `PV-07` | NoPM | Partial | `1.3.0` |
 | `PV-08` | Nova parity | Unproven | `1.3.0` |

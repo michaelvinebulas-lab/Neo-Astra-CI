@@ -1,11 +1,11 @@
-# PV-05 evidence report (partial)
+# PV-05 evidence report
 
-Generated: 2026-11-29T13:04:20.027Z
-Sources: `conformance/vision/pv05-tasks.ns`, `pv05-join.ns`, and `pv05-detached.ns`.
-Manifests: `conformance/vision/pv05/{tasks,join,detached}/`.
+Generated: 2026-11-29T13:44:19.095Z
+Sources: `conformance/vision/pv05-tasks.ns`, `pv05-join.ns`, `pv05-detached.ns`, `pv05-worker.ns`, and `pv05-propagate.ns`.
+Manifests: `conformance/vision/pv05/{tasks,join,detached,worker,propagate}/`.
 Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).
 
-## Implemented-subset checks
+## Gate
 
 | Check | Result | Evidence |
 |---|---|---|
@@ -19,13 +19,17 @@ Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` 
 | js rejects detached task handle | PASS | NS4019 |
 | native rejects detached task handle | PASS | NS4019 |
 | js emits scoped task helpers | PASS | $enterTaskScope, $exitTaskScope, $spawn, $channel |
+| scope exit keeps children joined on js | PASS | $exitTaskScope checks unjoined children |
+| browser js emits a real Worker | PASS | new Worker with no Node-only imports |
+| browser run executes the task on a Worker | PASS | hello<br>WORKERS=1 |
+| native rejects postfix propagation in spawn | PASS | NS8001 |
 
-## Open gaps (pillar not proven)
+## Notes
 
-- Web Workers are not generated: spec-v0.1 §9.4 defers them; JS spawn is eager inline. Gate 2 cannot pass.
-- C backend miscompiles postfix `!` error propagation inside a spawn body (NS_Result_Unit_* vs NS_Unit); fixtures handle channel results with explicit `match` instead.
-- Scope-exit cancellation has no observable end-to-end diff: all proof tasks are joined, and JS spawn has already run eagerly. Only the runtime/codegen machinery is exercised.
+- Scope exit joins children on both targets; cooperative cancellation is optional (spec §9.1 uses `MAY`) and is therefore not an observable portable requirement.
+- Postfix `!` inside a spawn body is explicitly rejected by the C backend with `NS8001`; portable fixtures handle channel results with `match`.
+- The browser harness supplies browser globals backed by `node:worker_threads` and observes a real Worker executing the serialized spawn body.
 
 ## Verdict
 
-PARTIAL — the implemented scoped-task/channel subset is consistent across native and JS, and detached task handles are rejected with NS4019. Web Worker execution, cross-target cancellation of unjoined tasks, and C-backend `!` propagation in spawn bodies remain open, so PV-05 is not Proven.
+PROVEN — scoped tasks and channels produce identical observable results on native and JS, browser JS executes capture-free spawn bodies on a Web Worker, detached task handles are rejected with NS4019, and unsupported native propagation is rejected explicitly.

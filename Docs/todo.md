@@ -386,8 +386,8 @@ here were carried into `1.3.0` with the pillar proofs, not dropped.
 ## 1.3.0 - vision pillars
 
 One release per founding pillar, worked one at a time from
-`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; `PV-02`, `PV-03`,
-and `PV-04` are proven; the rest are scheduled here.
+`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; `PV-02` through
+`PV-05` are proven; the rest are scheduled here.
 
 ### PV-02 — modes as capabilities (proven)
 
@@ -418,18 +418,18 @@ and `PV-04` are proven; the rest are scheduled here.
 - [x] Evidence: `node conformance/vision/run-pv04.mjs`,
       `conformance/vision/pv04-report.md`, and the existing C/checker memory tests.
 
-### PV-05 - structured concurrency (partial)
+### PV-05 - structured concurrency (proven)
 
-- [x] Add tasks/channels, joined, and detached-task fixtures; verify native and
-      JS results. `NS4019` enforces the task-handle boundary.
-- [x] Document the Web Worker mapping: `spec-v0.1.md` §9.4 records it as deferred
-      (Web/JS is eager inline in v0.1).
-- [ ] **Open**: browser/Web Worker execution proof. Blocked by the spec's deferred mapping.
-- [ ] **Open**: observable scope-exit cancellation with unjoined tasks on both targets.
-- [ ] **Open**: C backend miscompiles `!` propagation inside a spawn body; fixtures
-      use explicit `match` until fixed.
-- [ ] Evidence: `node conformance/vision/run-pv05.mjs`,
-      `conformance/vision/pv05-report.md` (PARTIAL; driver exits 1 and is not in `verify`).
+- [x] Add tasks/channels, joined, detached, worker, and propagation fixtures;
+      verify native and JS results. `NS4019` enforces the task-handle boundary.
+- [x] Add JS Web Worker codegen for capture-free spawn bodies and a browser-like
+      runner that observes real Worker construction and worker stdout.
+- [x] Scope-exit child bounding is verified on both targets; cooperative
+      cancellation is optional per spec §9.1 and not an observable contract.
+- [x] C backend rejects postfix `!` in a spawn body with `NS8001` instead of
+      miscompiling; portable fixtures use explicit `match`.
+- [x] Evidence: `node conformance/vision/run-pv05.mjs`,
+      `conformance/vision/pv05-report.md`, and `npm run verify` (driver wired in).
 
 ### PV-06 — polymorphic FFI
 

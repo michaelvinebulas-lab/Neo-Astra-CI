@@ -30,7 +30,7 @@
     "conformance:pv04": "node conformance/vision/run-pv04.mjs",
     "conformance:pv05": "node conformance/vision/run-pv05.mjs",
     "ci": "node scripts/ci.mjs",
-    "verify": "node scripts/check-versions.mjs && node scripts/check-error-codes.mjs && npm run build && npm test && npm run test:boundary && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && npm run conformance:pv02 && npm run conformance:pv03 && npm run conformance:pv04",
+    "verify": "node scripts/check-versions.mjs && node scripts/check-error-codes.mjs && npm run build && npm test && npm run test:boundary && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && npm run conformance:pv02 && npm run conformance:pv03 && npm run conformance:pv04 && npm run conformance:pv05",
     "astra": "node orchestrator/packages/cli/dist/index.js",
     "nova": "cargo run -q -p astra-nova --bin nova --",
     "nopm": "node orchestrator/packages/nopm/dist/cli.js"
