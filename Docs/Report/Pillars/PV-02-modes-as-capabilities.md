@@ -59,10 +59,10 @@ A third project, `conformance/vision/pv02/widen/`, attempts a silent widening: a
 
 ## Gate
 
-1. `astra check --project .` resolves `web` and `system` modes from the same `lib.util` without changing its source.
+1. `astra check <web|system> --json` (which calls `check_project`) resolves `web` and `system` modes from the same `lib.util` without changing its source.
 2. `astra explain` prints a reason tree naming the exact source tags that forced each mode.
 3. The widening case fails with the documented mode diagnostic (`NS5001`/`NS5006` family), not a silent build.
-4. The generated JS for `pv02-web-app.ns` contains no system capability imports.
+4. The generated JS for `pv02/web/src/main.ns` contains no system capability imports.
 
 ## Work implied
 
@@ -86,7 +86,7 @@ A third project, `conformance/vision/pv02/widen/`, attempts a silent widening: a
 - Report: `conformance/vision/pv02-report.md`.
 - Fixture: `conformance/vision/pv02/` with `lib/util.ns`, `web/`, `system/`, and `widen/`.
 - Rust guard: `cargo test -p astra-compiler-api pv02` covers the same library under both modes and the rejected widening.
-- The driver also mutates a check as a negative control before a release: changing the web expectation makes the gate fail, so the proof is not vacuous.
+- The driver also removes `@tags(fetch)` from a copy of the web consumer and verifies that the resolved mode is no longer `web`. The tag, not the frozen snapshot, is what forces the mode.
 
 ## Release code
 

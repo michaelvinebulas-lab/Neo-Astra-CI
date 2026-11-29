@@ -86,8 +86,9 @@ same manifest is built for native and must reject with `NS8001`.
   and `conformance/vision/pv03/{a,b,c}/`.
 - Rust guards: `cargo test -p astra-compiler-api pv03` covers metadata propagation and
   explicit C-backend rejection.
-- Negative control: changing the frozen explanation makes the driver fail; restoring it
-  returns `PROVEN`.
+- Negative control: switching a copy of the safe-checked project back to `wrapping`
+  removes the runtime trap and restores normal output, so the trap is caused by the
+  manifest policy rather than the source or the frozen snapshot.
 
 ## Release code
 

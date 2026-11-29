@@ -1,6 +1,6 @@
 # PV-02 evidence report
 
-Generated: 2026-11-29T03:53:43.497Z
+Generated: 2026-11-29T12:46:02.400Z
 Fixture: `conformance/vision/pv02/` (`lib/util.ns`, `web/`, `system/`, `widen/`).
 Command surface: `astra check <dir> --json` (which calls `check_project`), `astra explain <dir> --json`, and `astra build <dir> --target js`.
 
@@ -18,6 +18,7 @@ Command surface: `astra check <dir> --json` (which calls `check_project`), `astr
 | web output has no system imports | PASS | ../lib/util.js |
 | library output is mode-independent | PASS | sha256 6867204bb5e644c0a097fb3ef0ffe58c49774415c5ddeda890fc668dba39c392 |
 | silent widening rejected | PASS | NS5001 |
+| negative control: tag removal loses web | PASS | mode app |
 
 ## Captured reason trees
 

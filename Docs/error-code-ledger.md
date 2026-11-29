@@ -219,7 +219,7 @@ Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8026`–`NS8
 | `NS9009` | Unsupported compiler API version |
 | `NS9010` | A compiler request contains no source units |
 | `NS9011` | The build target is missing or not declared in the manifest |
-| `NS9012` | A build configuration value is invalid: target mode, integer policy, or emit kind |
+| `NS9012` | A build configuration value is invalid: target mode, integer policy, string model, or emit kind |
 | `NS9013` | The entry point is missing, outside the project, or not a `.ns` file |
 | `NS9014` | A build output directory or file cannot be created or written |
 | `NS9015` | A native compile, link, or archive step failed |

@@ -115,6 +115,9 @@ function runner(dir, target) {
 const project = mkdtempSync(join(tmpdir(), "pv03-"));
 const scrub = (text) =>
   text.replaceAll(project.replaceAll("\\", "/"), "<project>").replaceAll(project, "<project>");
+const displayCompiler = COMPILER_BIN.replaceAll(ROOT, "<repo>")
+  .replaceAll(ROOT.replaceAll("\\", "/"), "<repo>")
+  .replaceAll("\\", "/");
 let report;
 try {
   const a = copyProject(project, "a");
@@ -197,6 +200,22 @@ try {
   const trapped = runs.b.status !== 0 && /integer overflow/i.test(`${runs.b.stdout}${runs.b.stderr}`);
   record("b traps at runtime", trapped, `${runs.b.status}: ${scrub((runs.b.stderr || runs.b.stdout).trim().split("\n")[0] ?? "")}`);
 
+  // Negative control: the trap is caused by the manifest policy, not by the
+  // source. Switching the copy back to wrapping must restore normal output.
+  const negativeB = patchedBuild(b, "negative-b", (manifest) => {
+    manifest.math.integers = "wrapping";
+  });
+  const negativeBuild = build(negativeB, "js");
+  const negativeRun = runner(negativeB, "js");
+  record(
+    "negative control: removing safe-checked removes trap",
+    negativeBuild.result.status === 0 &&
+      negativeBuild.report.metadata?.integerPolicy === "wrapping" &&
+      negativeRun.status === 0 &&
+      negativeRun.stdout === expectedStdout,
+    scrub(negativeRun.stdout.trim()),
+  );
+
   const aSource = readFileSync(join(a, "dist/js/src/main.js"), "utf8");
   const cSource = readFileSync(join(c, "dist/js/src/main.js"), "utf8");
   record(
@@ -259,7 +278,7 @@ try {
     `Generated: ${new Date().toISOString()}`,
     "Source: `conformance/vision/pv03-policy.ns` (identical bytes in all three projects).",
     "Manifests: `conformance/vision/pv03/{a,b,c}/`.",
-    `Compiler: \`${scrub(COMPILER_BIN)}\` (set as \`ASTRA_COMPILER_BIN\` when present).`,
+    `Compiler: \`${displayCompiler}\` (set as \`ASTRA_COMPILER_BIN\` when present).`,
     "",
     "## Gate",
     "",

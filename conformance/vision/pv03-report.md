@@ -1,9 +1,9 @@
 # PV-03 evidence report
 
-Generated: 2026-11-29T12:28:32.189Z
+Generated: 2026-11-29T12:46:13.262Z
 Source: `conformance/vision/pv03-policy.ns` (identical bytes in all three projects).
 Manifests: `conformance/vision/pv03/{a,b,c}/`.
-Compiler: `C:\Projects\Neo Astra\target\debug\astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).
+Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).
 
 ## Gate
 
@@ -22,6 +22,7 @@ Compiler: `C:\Projects\Neo Astra\target\debug\astra-compiler.exe` (set as `ASTRA
 | b build metadata | PASS | {"integerPolicy":"safe-checked","stringsModel":"utf8"} |
 | b emits an explicit checked trap | PASS | $checked_i32 + integer overflow |
 | b traps at runtime | PASS | 1: file:///<project>/b/dist/js/src/main.js:3 |
+| negative control: removing safe-checked removes trap | PASS | -2147483648<br>10 |
 | string model does not change generated source | PASS | sha256 6540f51939339093d4bdeafb1e910a1c030242214a3ed7407b468e9fa2feb14d |
 | native rejects safe-checked | PASS | NS8001 |
 | native rejects arbitrary | PASS | NS8001 |

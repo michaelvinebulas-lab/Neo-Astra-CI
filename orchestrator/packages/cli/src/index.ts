@@ -2330,7 +2330,6 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
     const root = dirname(manifest.file.path);
     const buildDoc = manifests.build;
     const buildData = applyBuildDefaults(buildDoc?.data);
-    report = { ...report, metadata: policyMetadata(buildData) };
     const build = isRecord(buildData["build"]) ? buildData["build"] : {};
     const targets = isRecord(buildData["targets"])
       ? buildData["targets"]
@@ -2484,6 +2483,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
         displayPath(manifest.file.path, cwd),
       );
     }
+    report = { ...report, metadata: policyMetadata(buildData) };
 
     const client = new CompilerClient({
       cwd: root,

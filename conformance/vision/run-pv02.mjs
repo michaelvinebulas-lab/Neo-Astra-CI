@@ -259,6 +259,26 @@ try {
     widenCodes.join(", ") || "(no diagnostics)",
   );
 
+  // Negative control: the web tag is what selects `web`. Removing it from a
+  // copy of the consumer must drop the resolved mode below `web`.
+  const negativeDir = join(project, "negative-web");
+  cpSync(webDir, negativeDir, { recursive: true });
+  const negativeEntry = join(negativeDir, "src", "main.ns");
+  const negativeSource = readFileSync(negativeEntry, "utf8").replace(
+    /@tags\(fetch\)\s*\n/,
+    "",
+  );
+  writeFileSync(negativeEntry, negativeSource);
+  const negativeExplain = parseJson(
+    run(["explain", negativeDir, "--json"], ROOT),
+    "negative explain",
+  );
+  record(
+    "negative control: tag removal loses web",
+    negativeExplain.inference?.requiredMode !== "web",
+    `mode ${negativeExplain.inference?.requiredMode ?? "(none)"}`,
+  );
+
   const allPass = checks.every((check) => check.ok);
   const lines = [
     "# PV-02 evidence report",

@@ -2008,4 +2008,28 @@ mod tests {
     fn parse_target_accepts_target_names_verbatim() {
         assert_eq!(parse_target("web").unwrap(), "web");
     }
+
+    #[test]
+    fn validate_policies_rejects_unknown_values() {
+        let mut project = ProjectManifests {
+            root: std::path::PathBuf::from("."),
+            core_path: "core.json".to_owned(),
+            core_name: "core.json".to_owned(),
+            core_format: "json".to_owned(),
+            core: CoreManifest::default(),
+            build: BuildManifest {
+                math: Some(serde_json::json!({ "integers": "banana" })),
+                ..Default::default()
+            },
+            build_present: true,
+        };
+        assert_eq!(project.validate_policies().unwrap_err().code, "NS9012");
+
+        project.build.math = Some(serde_json::json!({ "integers": "wrapping" }));
+        project.build.strings = Some(serde_json::json!({ "model": "utf16" }));
+        assert_eq!(project.validate_policies().unwrap_err().code, "NS9012");
+
+        project.build.strings = Some(serde_json::json!({ "model": "native" }));
+        assert!(project.validate_policies().is_ok());
+    }
 }
