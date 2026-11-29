@@ -33,6 +33,11 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
   [`pv04/`](../../../conformance/vision/pv04/), driver
   [`run-pv04.mjs`](../../../conformance/vision/run-pv04.mjs), and captured evidence
   [`pv04-report.md`](../../../conformance/vision/pv04-report.md).
+- [`PV-05` — structured concurrency](../../../conformance/vision/pv05-tasks.ns):
+  tasks/join/detached sources with manifests in
+  [`pv05/`](../../../conformance/vision/pv05/), driver
+  [`run-pv05.mjs`](../../../conformance/vision/run-pv05.mjs), and a
+  [`PARTIAL report`](../../../conformance/vision/pv05-report.md) listing the open Web Worker and cancellation gaps.
 
 ## Index
 

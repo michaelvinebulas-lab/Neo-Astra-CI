@@ -418,10 +418,18 @@ and `PV-04` are proven; the rest are scheduled here.
 - [x] Evidence: `node conformance/vision/run-pv04.mjs`,
       `conformance/vision/pv04-report.md`, and the existing C/checker memory tests.
 
-### PV-05 — structured concurrency
+### PV-05 - structured concurrency (partial)
 
-- [ ] Add tasks/channels and detached-task fixtures; verify native and JS
-      results and document the Web Worker mapping.
+- [x] Add tasks/channels, joined, and detached-task fixtures; verify native and
+      JS results. `NS4019` enforces the task-handle boundary.
+- [x] Document the Web Worker mapping: `spec-v0.1.md` §9.4 records it as deferred
+      (Web/JS is eager inline in v0.1).
+- [ ] **Open**: browser/Web Worker execution proof. Blocked by the spec's deferred mapping.
+- [ ] **Open**: observable scope-exit cancellation with unjoined tasks on both targets.
+- [ ] **Open**: C backend miscompiles `!` propagation inside a spawn body; fixtures
+      use explicit `match` until fixed.
+- [ ] Evidence: `node conformance/vision/run-pv05.mjs`,
+      `conformance/vision/pv05-report.md` (PARTIAL; driver exits 1 and is not in `verify`).
 
 ### PV-06 — polymorphic FFI
 
