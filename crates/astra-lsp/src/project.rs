@@ -43,7 +43,18 @@ impl ProjectSnapshot {
     /// Open editor buffers override the on-disk text, and unsaved `.ns`
     /// buffers inside the root are added to the graph.
     #[must_use]
+    #[allow(dead_code)]
     pub fn load(root: &Path, buffers: &HashMap<String, String>) -> Self {
+        Self::load_with_edition(root, buffers, Edition::V0_1)
+    }
+
+    /// Loads a project with an explicit language edition.
+    #[must_use]
+    pub fn load_with_edition(
+        root: &Path,
+        buffers: &HashMap<String, String>,
+        edition: Edition,
+    ) -> Self {
         let root = canonical_path(root);
         let mut files: Vec<PathBuf> = Vec::new();
         let mut seen = HashSet::new();
@@ -112,9 +123,10 @@ impl ProjectSnapshot {
             api_version: API_VERSION.to_owned(),
             sources: units,
             target: "js".to_owned(),
-            edition: Edition::V0_1,
+            edition,
             mode: None,
             integer_policy: Default::default(),
+            strings_model: Default::default(),
         });
 
         let mut modules = BTreeMap::new();
@@ -159,9 +171,10 @@ impl ProjectSnapshot {
                     text: module.text.clone(),
                 },
                 target: "js".to_owned(),
-                edition: Edition::V0_1,
+                edition,
                 mode: None,
                 integer_policy: Default::default(),
+                strings_model: Default::default(),
             });
             module.ir = response.ir;
         }
@@ -177,6 +190,12 @@ impl ProjectSnapshot {
     /// Builds a one-module snapshot for a file outside a workspace.
     #[must_use]
     pub fn single(uri: &str, text: &str) -> Self {
+        Self::single_with_edition(uri, text, Edition::V0_1)
+    }
+
+    /// Builds a one-module snapshot with an explicit language edition.
+    #[must_use]
+    pub fn single_with_edition(uri: &str, text: &str, edition: Edition) -> Self {
         let path = uri_to_path(uri).unwrap_or_else(|| PathBuf::from("buffer.ns"));
         let path = canonical_path(&path);
         let key = path
@@ -195,9 +214,10 @@ impl ProjectSnapshot {
                 text: text.to_owned(),
             },
             target: "js".to_owned(),
-            edition: Edition::V0_1,
+            edition,
             mode: None,
             integer_policy: Default::default(),
+            strings_model: Default::default(),
         });
 
         let mut modules = BTreeMap::new();

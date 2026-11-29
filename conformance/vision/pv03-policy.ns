@@ -1,0 +1,9 @@
+// PV-03 proof source. The same bytes are used by all three policy fixtures;
+// only the manifests change.
+module app.main
+
+pub fn main() {
+    let x: i32 = 2147483647
+    println(x + 1)
+    println("héllo😀".len())
+}

@@ -23,6 +23,11 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
   a widening fixture, frozen reason trees, driver
   [`run-pv02.mjs`](../../../conformance/vision/run-pv02.mjs), and captured evidence
   [`pv02-report.md`](../../../conformance/vision/pv02-report.md).
+- [`PV-03` — semantic policies](../../../conformance/vision/pv03-policy.ns): frozen
+  [`pv03.explain.txt`](../../../conformance/vision/pv03.explain.txt), three policy
+  manifests in [`pv03/`](../../../conformance/vision/pv03/), driver
+  [`run-pv03.mjs`](../../../conformance/vision/run-pv03.mjs), and captured evidence
+  [`pv03-report.md`](../../../conformance/vision/pv03-report.md).
 
 ## Index
 
@@ -30,7 +35,7 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
 |---|---|---|---|
 | `PV-01` | One semantic contract | Proven | `1.2.0` |
 | `PV-02` | Modes as capabilities | Proven | `1.3.0` |
-| `PV-03` | Semantic policies | Unproven | `1.3.0` |
+| `PV-03` | Semantic policies | Proven | `1.3.0` |
 | `PV-04` | GC + manual memory | Partial | `1.3.0` |
 | `PV-05` | Structured concurrency | Partial | `1.3.0` |
 | `PV-06` | Polymorphic FFI | Partial | `1.3.0` |

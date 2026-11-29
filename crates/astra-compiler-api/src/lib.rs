@@ -66,6 +66,20 @@ pub enum IntegerPolicy {
     Arbitrary,
 }
 
+/// String representation policy selected by the manifest.
+///
+/// The observable UTF-8 byte contract is identical under both values; this
+/// policy only guides representation choices in backends that have one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StringModel {
+    /// UTF-8 pointer + length, with encoded helpers where needed.
+    #[default]
+    Utf8,
+    /// A backend's native string representation, preserving byte semantics.
+    Native,
+}
+
 /// A typed module ready for a source-to-source backend.
 ///
 /// The AST carries declaration bodies, HIR carries resolved imports and
@@ -106,6 +120,9 @@ pub struct CompileRequest {
     /// Integer policy from the manifest. Defaults to wrapping.
     #[serde(default)]
     pub integer_policy: IntegerPolicy,
+    /// String representation policy from the manifest. Defaults to `utf8`.
+    #[serde(default)]
+    pub strings_model: StringModel,
 }
 
 /// Parameters for the `migrate` command.
@@ -388,6 +405,9 @@ pub struct ProjectCheckRequest {
     /// Integer policy carried into each module's typed IR.
     #[serde(default)]
     pub integer_policy: IntegerPolicy,
+    /// String representation policy recorded in the check metadata.
+    #[serde(default)]
+    pub strings_model: StringModel,
 }
 
 /// One source unit in a project check.
@@ -483,6 +503,8 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
                 "target": request.target,
                 "mode": request.mode.unwrap_or(Mode::Core),
                 "modeSource": if request.mode.is_some() { "explicit" } else { "inferred" },
+                "integerPolicy": request.integer_policy,
+                "stringsModel": request.strings_model,
             }),
         };
     }
@@ -521,6 +543,8 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
         "inferredModes": inferred_modes,
         "modeReasons": project_inference.reasons,
         "modeExplanation": project_inference.explain(),
+        "integerPolicy": request.integer_policy,
+        "stringsModel": request.strings_model,
     });
 
     if request.mode.is_none() && !project_inference.is_ok() {
@@ -666,6 +690,8 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
             "inferredModes": inferred_modes,
             "modeReasons": project_inference.reasons,
             "modeExplanation": project_inference.explain(),
+            "integerPolicy": request.integer_policy,
+            "stringsModel": request.strings_model,
         }),
     }
 }
@@ -692,6 +718,9 @@ pub struct ProjectCompileRequest {
     /// Integer arithmetic policy. Defaults to wrapping.
     #[serde(default)]
     pub integer_policy: IntegerPolicy,
+    /// String representation policy recorded in the compile metadata.
+    #[serde(default)]
+    pub strings_model: StringModel,
     /// Emit a library artifact: suppress the `int main(void)` wrapper while
     /// keeping `pub` functions external. Defaults to an executable.
     #[serde(default)]
@@ -956,6 +985,7 @@ pub fn compile_project(request: &ProjectCompileRequest) -> ProjectCompileRespons
                     "mode": selected_mode,
                     "target": request.target,
                     "integerPolicy": request.integer_policy,
+                    "stringsModel": request.strings_model,
                 }),
             }
         }
@@ -993,7 +1023,11 @@ impl FrontendCompiler {
                 )
                 .with_hint("Use target 'js', 'ts', or 'c'."),
             ])
-            .with_metadata(json!({ "target": request.target }));
+            .with_metadata(json!({
+                "target": request.target,
+                "integerPolicy": request.integer_policy,
+                "stringsModel": request.strings_model,
+            }));
         }
 
         self.run(request, true)
@@ -1043,6 +1077,7 @@ impl FrontendCompiler {
                                     "modeExplanation": inference.explain(),
                                     "target": request.target,
                                     "integerPolicy": request.integer_policy,
+                                    "stringsModel": request.strings_model,
                                 });
                                 let mut response = CompileResponse::success(Program { name })
                                     .with_metadata(metadata);
@@ -1550,6 +1585,7 @@ mod tests {
             edition: astra_core::edition::Edition::V0_1,
             mode: None,
             integer_policy: super::IntegerPolicy::Wrapping,
+            strings_model: super::StringModel::Utf8,
             library: false,
             import_map: Default::default(),
         };
@@ -1571,6 +1607,7 @@ mod tests {
             edition: astra_core::edition::Edition::V0_1,
             mode: None,
             integer_policy: super::IntegerPolicy::Wrapping,
+            strings_model: super::StringModel::Utf8,
             library: false,
             import_map: Default::default(),
         };
@@ -1850,6 +1887,29 @@ mod tests {
         let output = process_json(&request.to_string());
         assert!(output.contains(r#""ok":false"#), "{output}");
         assert!(output.contains("NS5001"), "{output}");
+    }
+
+    #[test]
+    fn pv03_policies_are_recorded_in_compiler_metadata() {
+        let output = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"check","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\npub fn main() {}\n"},"target":"js","integerPolicy":"safe-checked","stringsModel":"native"}}"#,
+        );
+        assert!(
+            output.contains(r#""integerPolicy":"safe-checked""#),
+            "{output}"
+        );
+        assert!(output.contains(r#""stringsModel":"native""#), "{output}");
+    }
+
+    #[test]
+    fn pv03_c_backend_rejects_unsupported_integer_policies() {
+        for policy in ["safe-checked", "arbitrary"] {
+            let request = format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"compile_project","params":{{"apiVersion":"1.0","sources":[{{"key":"main","path":"src/main.ns","text":"module app.main\npub fn main() {{}}\n"}}],"target":"c","integerPolicy":"{policy}"}}}}"#
+            );
+            let output = process_json(&request);
+            assert!(output.contains("NS8001"), "{policy}: {output}");
+        }
     }
 
     #[test]

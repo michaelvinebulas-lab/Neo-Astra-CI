@@ -115,6 +115,8 @@ divergence, so it can run in CI or by hand:
 - `node conformance/vision/run-pv02.mjs` — the same core library under `web` and
   `system`, both reason trees, a rejected widening, and web output with no system
   imports.
+- `node conformance/vision/run-pv03.mjs` — one source under three policy manifests,
+  build metadata snapshots, explicit traps/rejections, and an unchanged mode tree.
 
 ## Negative cases
 

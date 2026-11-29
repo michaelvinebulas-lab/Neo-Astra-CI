@@ -191,6 +191,10 @@ interface BuildReport {
   readonly entry: string;
   readonly output: string | null;
   readonly diagnostics: readonly ReportedDiagnostic[];
+  readonly metadata?: {
+    readonly integerPolicy?: string;
+    readonly stringsModel?: string;
+  };
 }
 
 class CliError extends Error {
@@ -473,12 +477,29 @@ function checkSourceProject(
   const mode = isMode(modeValue) ? modeValue : undefined;
   const math = isRecord(buildData["math"]) ? buildData["math"] : {};
   const policyValue = math["integers"];
+  if (policyValue !== undefined && !isIntegerPolicy(policyValue)) {
+    throw new CliError(
+      "NS9012",
+      `Unknown integer policy '${String(policyValue)}'.`,
+      displayPath(manifest.file.path, cwd),
+    );
+  }
   const integerPolicy =
     policyValue === "wrapping" ||
     policyValue === "safe-checked" ||
     policyValue === "arbitrary"
       ? policyValue
       : undefined;
+  const strings = isRecord(buildData["strings"]) ? buildData["strings"] : {};
+  const stringModelValue = strings["model"];
+  if (stringModelValue !== undefined && !isStringModel(stringModelValue)) {
+    throw new CliError(
+      "NS9012",
+      `Unknown string model '${String(stringModelValue)}'.`,
+      displayPath(manifest.file.path, cwd),
+    );
+  }
+  const stringsModel = isStringModel(stringModelValue) ? stringModelValue : undefined;
 
   const byKey = new Map(modules.map((module) => [module.key, module]));
   const checked = client.checkProject({
@@ -490,6 +511,7 @@ function checkSourceProject(
     target,
     ...(mode === undefined ? {} : { mode }),
     ...(integerPolicy === undefined ? {} : { integerPolicy }),
+    ...(stringsModel === undefined ? {} : { stringsModel }),
   });
 
   for (const module of checked.modules) {
@@ -1144,6 +1166,24 @@ function isIntegerPolicy(
   value: unknown,
 ): value is "wrapping" | "safe-checked" | "arbitrary" {
   return value === "wrapping" || value === "safe-checked" || value === "arbitrary";
+}
+
+function isStringModel(value: unknown): value is "utf8" | "native" {
+  return value === "utf8" || value === "native";
+}
+
+function policyMetadata(buildData: Record<string, unknown>): {
+  integerPolicy: string;
+  stringsModel: string;
+} {
+  const math = isRecord(buildData["math"]) ? buildData["math"] : {};
+  const strings = isRecord(buildData["strings"]) ? buildData["strings"] : {};
+  const integerPolicy = math["integers"];
+  const stringModel = strings["model"];
+  return {
+    integerPolicy: isIntegerPolicy(integerPolicy) ? integerPolicy : "wrapping",
+    stringsModel: isStringModel(stringModel) ? stringModel : "utf8",
+  };
 }
 
 function collectSourceFiles(inputPath: string, cwd: string): readonly SourceFile[] {
@@ -2290,6 +2330,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
     const root = dirname(manifest.file.path);
     const buildDoc = manifests.build;
     const buildData = applyBuildDefaults(buildDoc?.data);
+    report = { ...report, metadata: policyMetadata(buildData) };
     const build = isRecord(buildData["build"]) ? buildData["build"] : {};
     const targets = isRecord(buildData["targets"])
       ? buildData["targets"]
@@ -2434,6 +2475,15 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
         displayPath(manifest.file.path, cwd),
       );
     }
+    const stringsSection = isRecord(buildData["strings"]) ? buildData["strings"] : {};
+    const stringModelValue = stringsSection["model"];
+    if (stringModelValue !== undefined && !isStringModel(stringModelValue)) {
+      throw new CliError(
+        "NS9012",
+        `Unknown string model '${String(stringModelValue)}'.`,
+        displayPath(manifest.file.path, cwd),
+      );
+    }
 
     const client = new CompilerClient({
       cwd: root,
@@ -2446,6 +2496,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
     const sharedParams = {
       ...(modeValue === undefined ? {} : { mode: modeValue }),
       ...(policyValue === undefined ? {} : { integerPolicy: policyValue }),
+      ...(stringModelValue === undefined ? {} : { stringsModel: stringModelValue }),
     };
 
     if (compilerTarget === "c") {
@@ -2846,6 +2897,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
       }
 
       report = {
+        ...report,
         target: targetName,
         backend: String(backend),
         entry: entryKey,
@@ -3113,6 +3165,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
     }
 
     report = {
+      ...report,
       target: targetName,
       backend: String(backend),
       entry: entryKey,

@@ -64,6 +64,9 @@ export interface ExplainResponse {
 /** Integer arithmetic policy selected by the manifest. */
 export type IntegerPolicy = "wrapping" | "safe-checked" | "arbitrary";
 
+/** String representation policy selected by the manifest. */
+export type StringModel = "utf8" | "native";
+
 /** Checked expression type keyed by source span. */
 export interface TypeAnnotationIr {
   readonly span: DiagnosticSpan;
@@ -94,6 +97,7 @@ export interface CompileRequest {
   readonly target?: "js" | "ts" | "c" | string;
   readonly mode?: Mode;
   readonly integerPolicy?: IntegerPolicy;
+  readonly stringsModel?: StringModel;
 }
 
 /** Result returned by `CompilerClient.compile`. */
@@ -506,6 +510,9 @@ export class CompilerClient {
         ...(request.integerPolicy === undefined
           ? {}
           : { integerPolicy: request.integerPolicy }),
+        ...(request.stringsModel === undefined
+          ? {}
+          : { stringsModel: request.stringsModel }),
       },
     });
 
@@ -757,6 +764,9 @@ export class CompilerClient {
       ...(request.integerPolicy === undefined
         ? {}
         : { integerPolicy: request.integerPolicy }),
+      ...(request.stringsModel === undefined
+        ? {}
+        : { stringsModel: request.stringsModel }),
     };
   }
 
@@ -851,6 +861,7 @@ export interface ProjectCheckRequest {
   readonly target?: string;
   readonly mode?: Mode;
   readonly integerPolicy?: IntegerPolicy;
+  readonly stringsModel?: StringModel;
 }
 
 /** Per-module result returned by `check_project`. */
@@ -891,6 +902,7 @@ export interface ProjectCompileRequest {
   readonly target?: string;
   readonly mode?: Mode;
   readonly integerPolicy?: IntegerPolicy;
+  readonly stringsModel?: StringModel;
   /** Emit a library (no `int main`) instead of an executable. */
   readonly library?: boolean;
   /** Package specifier → canonical module key (bare package imports). */
@@ -1066,6 +1078,9 @@ CompilerClient.prototype.checkProject = function (
       ...(request.integerPolicy === undefined
         ? {}
         : { integerPolicy: request.integerPolicy }),
+      ...(request.stringsModel === undefined
+        ? {}
+        : { stringsModel: request.stringsModel }),
     },
   });
 
@@ -1151,6 +1166,9 @@ CompilerClient.prototype.compileProject = function (
       ...(request.integerPolicy === undefined
         ? {}
         : { integerPolicy: request.integerPolicy }),
+      ...(request.stringsModel === undefined
+        ? {}
+        : { stringsModel: request.stringsModel }),
       ...(request.library === true ? { library: true } : {}),
       ...(request.importMap === undefined || Object.keys(request.importMap).length === 0
         ? {}

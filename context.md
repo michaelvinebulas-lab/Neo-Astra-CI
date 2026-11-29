@@ -5,7 +5,7 @@
 **Branch:** private `master` at the PV-02 proof (pushed to `ci` = `michaelvinebulas-lab/Neo-Astra-CI`); public `master` is `6671392` (PR #12)
 **Published release:** `1.2.0` (tag `v1.2.0` -> public `6671392`)
 **Next release:** `1.3.0` - vision pillars (`Docs/Report/Pillars/`); high mode moves to `1.4.0`
-**Current state:** `1.3.0` pillar work is active. `PV-01` (one semantic contract) and `PV-02` (modes as capabilities) are proven. `PV-02` has a shared-library fixture, frozen web/system reason trees, a rejected widening, no system imports in web JS, Rust guards, and a negative control. `1.2.0` remains the published release; playground `v1.2.0` is live. Next pillar: `PV-03` (semantic policies).
+**Current state:** `1.3.0` pillar work is active. `PV-01` (one semantic contract), `PV-02` (modes as capabilities), and `PV-03` (semantic policies) are proven. `PV-03` has a one-source/three-manifest fixture, build metadata snapshots, explicit `NS8001` rejections for unsupported C/native policies, `NS9012` manifest validation, Rust guards, and a negative control. `1.2.0` remains the published release; playground `v1.2.0` is live. Next pillar: `PV-04` (GC + manual memory).
 
 This file is a handoff snapshot, not a normative spec. Read the linked documents
 for detail. Update this file when the working state changes materially.

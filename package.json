@@ -26,6 +26,7 @@
     "test:native-parity": "node scripts/native-parity.mjs",
     "conformance:pv01": "node conformance/vision/run-pv01.mjs",
     "conformance:pv02": "node conformance/vision/run-pv02.mjs",
+    "conformance:pv03": "node conformance/vision/run-pv03.mjs",
     "ci": "node scripts/ci.mjs",
     "verify": "node scripts/check-versions.mjs && node scripts/check-error-codes.mjs && npm run build && npm test && npm run test:boundary && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
     "astra": "node orchestrator/packages/cli/dist/index.js",

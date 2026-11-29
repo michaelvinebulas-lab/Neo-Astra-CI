@@ -1,0 +1,3 @@
+Resolved mode: app (inferred)
+  - app via console built-in 'println' (span) [console]
+  - app via console built-in 'println' (span) [console]

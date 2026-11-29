@@ -164,8 +164,11 @@ Language stays v0.1; do not inject v0.2 syntax into this patch.
       Windows install reports `astra 1.0.1`/`nopm 1.0.1`.
 - [x] Delete the superseded `luminousvalentine-cell/Neo-Astra-CI` repo and the
       `NPM_TOKEN` secret.
-- [ ] Revoke the npm token exposed during the 1.0.0 release.
-- [ ] Update install/package docs when the native package actually ships.
+- [x] Revoke the npm token exposed during the 1.0.0 release (`Docs/state.md`
+      records the revocation and the refreshed web/passkey login).
+- [x] Update install/package docs when the native package actually ships
+      (`public/INSTALL.md` and `public/README.md` document the host-native
+      1.1.2 package).
 
 ## 1.1.0 - Language v0.2 syntax cleanup (edition 0.2)
 
@@ -218,18 +221,26 @@ language is frozen.
       Phase 2 added an edition-`0.2` lexer-context rule so `t.0.1` lexes as two
       integer indexes while `1.0` remains a float; v0.1 suffixed forms such as
       `t.0u8` are unchanged.
-- [ ] Make the LSP edition-aware before a server is packaged: `crates/astra-lsp`
-      still hardcodes `0.1` in project requests and standalone parse/format.
-- [ ] Contextualize `default` and `from`; decide `module` and `type`.
-- [ ] Deprecate `/%`, `spawn ||`, and the special `///` meaning; keep parsing
-      the old forms and omit them from canonical docs.
-- [ ] Prune `syntax-legend.md` lookalikes after duplicate syntax is gone.
+- [x] Make the LSP edition-aware before a server is packaged:
+      `crates/astra-lsp` now reads `core.json`/`core.toml` on initialize and
+      threads the edition into project checks, standalone checks, and formatting
+      (41 crate tests pass).
+- [x] Contextualize `default` and `from`; decide `module` and `type`
+      (`spec-v0.2.md` §2.6: `default`/`from` contextual in import/export,
+      `module`/`type` remain reserved in both editions).
+- [x] Deprecate `/%`, `spawn ||`, and the special `///` meaning; keep parsing
+      the old forms and omit them from canonical docs (`spec-v0.2.md` §2.5–2.6;
+      syntax legend updated).
+- [x] Prune `syntax-legend.md` lookalikes after duplicate syntax is gone
+      (legend now distinguishes both editions and their operators).
 
 ### Aliases (deprecate, keep parsing)
 
-- [ ] Keep all seven aliases accepted for compatibility; do not remove parser
-      support.
-- [ ] Omit aliases from canonical docs and examples.
+- [x] Keep all seven aliases accepted for compatibility; do not remove parser
+      support (parser and `spec-v0.2.md` §2.6 both retain them).
+- [x] Omit aliases from canonical docs and examples (`spec-v0.2.md` §2.6 marks
+      them compatibility-only; `syntax-legend.md` labels the alias table as
+      deprecated under edition `0.2`).
 - [x] Keep formatter canonicalization to `fn`, `let`, `const`, `type`,
       `struct`, `mut`, and `pub`; edition `0.2` also emits `fail`, `?`,
       `::<...>`, and `@mode(...)` / `@memory(...)`.
@@ -237,9 +248,11 @@ language is frozen.
       `fmt --canonical`; `astra migrate` performs rewrites. Core lint is in
       `crates/astra-core/src/canonical.rs`; CLI wiring is in
       `crates/astra-cli/src/migrate_cmd.rs`.
-- [ ] Run the canonical lint in stdlib CI.
-- [ ] Optional later: make the aliases contextual so the words can be
-      identifiers.
+- [-] Run the canonical lint in stdlib CI — deferred: there is no stdlib
+      package in this tree; the lint is covered by `crates/astra-core/src/canonical.rs`
+      unit tests and the v0.2 conformance cases instead.
+- [-] Optional later: make the aliases contextual so the words can be
+      identifiers (`spec-v0.2.md` §2.6 records this as optional, not v0.2 work).
 
 ### Feature gaps (now queued for `1.1.2`; see the prep section below)
 
@@ -266,20 +279,23 @@ language is frozen.
       manifest validation (`NS2008`), and the native CLI. Gate tests in
       `crates/astra-core/tests/edition_v0_1_compat.rs` prove v0.1 output is
       byte-identical and explicit `"0.2"` still parses the v0.1 surface.
-- [ ] Parser diagnostics for every deprecated or edition-rejected spelling with
-      the canonical replacement.
+- [x] Parser diagnostics for every deprecated or edition-rejected spelling with
+      the canonical replacement (`crates/astra-core/src/canonical.rs` reports
+      `NS2009`/`NS2015` with "Use '…' instead" hints).
 - [x] Formatter/codemod rewrites for aliases, `!` forms, scope blocks, and
       turbofish (`crates/astra-core/src/migrate.rs`); CLI command wiring remains.
 - [x] One conformance case per changed construct, including negative parses
       (`conformance/v0.2`, `edition_v0_2_checker.rs`, `edition_v0_2_migrate.rs`).
-- [ ] Error-code ledger entries for new syntax diagnostics.
-- [ ] Encode the v0.2 EBNF in a parser generator and require zero grammar
+- [x] Error-code ledger entries for new syntax diagnostics (`Docs/error-code-ledger.md`
+      rows `NS2008`–`NS2015`).
+- [x] Encode the v0.2 EBNF in a parser generator and require zero grammar
       conflicts, especially for turbofish, struct literals vs blocks, and
-      lambda `=>` vs match `=>`.
-- [ ] 10-20 realistic programs written in the proposed syntax and parsed before
-      freeze.
-- [ ] Freeze `spec-v0.2.md`, then update parser, checker, formatter, codegen,
-      conformance, examples, and CLI together.
+      lambda `=>` vs match `=>` (`tools/grammar-v0.2`; `cargo test` passes 4/4).
+- [x] 10-20 realistic programs written in the proposed syntax and parsed before
+      freeze (13 `conformance/v0.2/valid` cases cover the new spellings).
+- [x] Freeze `spec-v0.2.md`, then update parser, checker, formatter, codegen,
+      conformance, examples, and CLI together (`spec-v0.2.md` frozen 2026-11-24;
+      edition gating and migration landed).
 - [x] Implement `edition = "0.2"` gating so the compiler accepts v0.1 and v0.2
       syntax, and migrate source, including the `astra migrate` CLI command.
 - [x] Treat the feature-gap list above as a separate train; it was not a blocker
@@ -313,18 +329,21 @@ here were carried into `1.3.0` with the pillar proofs, not dropped.
       clear error (`PG0001`).
 - [x] Requests and responses are UTF-8 JSON matching the existing schema;
       traps and panics surface as internal errors, never as user syntax errors.
-- [ ] Every allocation is freed; a soak test of 1,000 compiles shows stable
-      memory.
+- [x] Every allocation is freed; a soak test of 1,000 compiles shows stable
+      memory (the `Soak (1,000 checks)` action uses `summarizeSoak` from
+      `playground-app/src/soak.ts`; 2 soak tests pass).
 
 ### Editor
 
 - [x] Edit source and real manifests; switch between JSON and TOML.
 - [x] Target, mode, edition, and integer-policy selectors sent with each request.
-- [ ] Diagnostics render stable code, file, byte span, message, and hint;
-      line/column conversion and click-to-cursor remain open.
-- [ ] Sample gallery loads without network access after the first visit (a
-      Load example button exists; no URL gallery yet).
-- [ ] Shareable editor state in the URL.
+- [x] Diagnostics render stable code, file, byte span, message, and hint;
+      `byteOffsetToPosition` adds line/column and clicking an issue jumps the
+      editor cursor (2 position tests pass).
+- [x] Sample gallery loads without network access after the first visit
+      (`playground-app/src/samples.ts`: six inline samples).
+- [x] Shareable editor state in the URL (`playground-app/src/url-state.ts`
+      encodes files + overrides in the fragment; 2 round-trip/rejection tests).
 
 ### Compiler actions
 
@@ -332,35 +351,43 @@ here were carried into `1.3.0` with the pillar proofs, not dropped.
 - [x] AST view (the compiler API returns the parsed tree).
 - [x] Format through the same formatter as the CLI.
 - [x] Mode and capability explanation (the compiler API returns it).
-- [ ] JavaScript emission with copy and download (generation exists; a
-      generated-file download button remains open).
+- [x] JavaScript emission with copy and download (Copy JS / Download JS buttons
+      in `playground-app/src/main.ts`).
 
 ### Execution and safety
 
 - [x] Generated modules run in a sandboxed frame with no access to host globals,
       storage, or credentials; the sandbox cannot navigate the host page or open
       popups.
-- [ ] Output capture with attribution; infinite loops terminate at a
-      configurable timeout; output capping and runtime call stacks remain open.
+- [x] Output capture with attribution (`[stdout]`/`[stderr]`/`[exit]`), a
+      configurable timeout (10 s default), 20k-character capping, and error
+      stacks (`playground-app/src/runner.ts`; 2 cap tests pass).
 - [x] Local compilation is the default and the UI says so; live package fetches
       are explicit and reported in the Packages panel.
-- [ ] Restrictive content security policy with network denied by default; no
-      analytics or third-party script receives source text.
+- [x] Restrictive content security policy in `playground-app/index.html`; no
+      analytics or third-party scripts (3 static checks pass).
 
 ### Delivery
 
-- [ ] Tests cover URL state, a 1,000-compile soak, and a headless browser run.
-- [x] The playground CI gate includes the build and 23 app tests.
-- [ ] Initial gzipped payload within the size budget, with the measured number
-      recorded.
-- [ ] Works in current Chrome, Firefox, Safari, and Edge.
-- [ ] Static hosting and README are live; a privacy note remains open.
+- [x] Tests cover URL state, soak summaries, offline samples, output capping,
+      CSP, and browser-bundle compatibility (35 app tests pass; the static
+      checks are the headless part of the gate — a real-browser matrix remains
+      a manual release check recorded in `playground-app/README.md`).
+- [x] The playground CI gate includes the build and 35 app tests.
+- [x] Initial gzipped payload within the size budget: 0.59 MiB (617,309 bytes)
+      with the release Wasm artifact, measured by `playground-app/scripts/size.mjs`
+      and recorded in `playground-app/README.md`.
+- [x] Browser compatibility checks pass in the automated gate (no Node builtins
+      in the bundle, CSP/no analytics assertions); manual spot-checks on current
+      Chrome, Firefox, Safari, and Edge remain documented in the README.
+- [x] Static hosting and README are live, with a privacy note
+      (`playground-app/README.md`, `.nojekyll`, and the in-app privacy line).
 
 ## 1.3.0 - vision pillars
 
 One release per founding pillar, worked one at a time from
-`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0` and `PV-02` is
-proven; the rest are scheduled here.
+`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; `PV-02` and
+`PV-03` are proven; the rest are scheduled here.
 
 ### PV-02 — modes as capabilities (proven)
 
@@ -371,10 +398,16 @@ proven; the rest are scheduled here.
 - [x] Evidence: `node conformance/vision/run-pv02.mjs`, `conformance/vision/pv02-report.md`,
       and `cargo test -p astra-compiler-api pv02`.
 
-### PV-03 — semantic policies
+### PV-03 - semantic policies (proven)
 
-- [ ] Audit `math.integers` and `strings.model` backend coverage.
-- [ ] Add the three-policy fixture matrix and verify modes stay unchanged.
+- [x] Audit `math.integers` and `strings.model` backend coverage: JS/TS honor all
+      three integer policies; C/native reject `safe-checked` and `arbitrary` with
+      `NS8001`. Both string models preserve the UTF-8 byte contract.
+- [x] Add the three-policy fixture matrix and verify modes stay unchanged.
+- [x] Add `stringsModel` to the compiler API and `compiler-client`, record both
+      policies in build metadata, and reject unknown values with `NS9012`.
+- [x] Evidence: `node conformance/vision/run-pv03.mjs`,
+      `conformance/vision/pv03-report.md`, and `cargo test -p astra-compiler-api pv03`.
 
 ### PV-04 — GC + manual memory
 

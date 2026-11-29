@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use astra_capabilities::infer_module_mode_named;
 use astra_compiler_api::{
     API_VERSION, CompileRequest, CompilerApi, FrontendCompiler, IntegerPolicy, ProjectCheckRequest,
-    ProjectSourceUnit, SourceUnit,
+    ProjectSourceUnit, SourceUnit, StringModel,
 };
 use astra_core::ast::{Item, ItemKind};
 use astra_core::diagnostic::Diagnostic;
@@ -192,6 +192,56 @@ impl ProjectManifests {
             Some("arbitrary") => IntegerPolicy::Arbitrary,
             _ => IntegerPolicy::Wrapping,
         }
+    }
+
+    fn string_model(&self) -> StringModel {
+        match self
+            .build
+            .strings
+            .as_ref()
+            .and_then(|strings| strings.get("model"))
+            .and_then(|value| value.as_str())
+        {
+            Some("native") => StringModel::Native,
+            _ => StringModel::Utf8,
+        }
+    }
+
+    /// Reject unknown semantic-policy values instead of silently falling back.
+    fn validate_policies(&self) -> Result<(), ManifestError> {
+        if let Some(value) = self
+            .build
+            .math
+            .as_ref()
+            .and_then(|math| math.get("integers"))
+            && !matches!(
+                value.as_str(),
+                Some("wrapping" | "safe-checked" | "arbitrary")
+            )
+        {
+            return Err(ManifestError {
+                code: "NS9012",
+                message: format!(
+                    "Unknown integer policy '{}'. Use wrapping, safe-checked, or arbitrary.",
+                    value
+                ),
+                path: display_path(&self.root.join("build.json").to_string_lossy()),
+            });
+        }
+        if let Some(value) = self
+            .build
+            .strings
+            .as_ref()
+            .and_then(|strings| strings.get("model"))
+            && !matches!(value.as_str(), Some("utf8" | "native"))
+        {
+            return Err(ManifestError {
+                code: "NS9012",
+                message: format!("Unknown string model '{}'. Use utf8 or native.", value),
+                path: display_path(&self.root.join("build.json").to_string_lossy()),
+            });
+        }
+        Ok(())
     }
 
     fn edition(&self) -> Edition {
@@ -574,7 +624,7 @@ fn load_project(dir: &str) -> Result<ProjectManifests, ManifestError> {
 
     let (build, build_present) = load_build_manifest(dir)?;
 
-    Ok(ProjectManifests {
+    let project = ProjectManifests {
         root: std::path::PathBuf::from(dir),
         core_path,
         core_name: core_name.clone(),
@@ -586,7 +636,9 @@ fn load_project(dir: &str) -> Result<ProjectManifests, ManifestError> {
         core,
         build,
         build_present,
-    })
+    };
+    project.validate_policies()?;
+    Ok(project)
 }
 
 /// Finds the nearest core manifest and returns its edition. An existing but
@@ -1038,6 +1090,7 @@ fn project_check(project: &ProjectManifests, json: bool, mode: Option<Mode>) -> 
             edition: project.edition(),
             mode: selected_mode,
             integer_policy: project.integer_policy(),
+            strings_model: project.string_model(),
         };
         Some(astra_compiler_api::check_project(&request))
     };
@@ -1347,6 +1400,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         edition,
         mode,
         integer_policy: Default::default(),
+        strings_model: Default::default(),
     };
     let compiler = FrontendCompiler;
     let mut response = compiler.check(&request);

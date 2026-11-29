@@ -989,6 +989,7 @@ fn compiler_api_c_target_returns_artifacts() {
         edition: Edition::V0_1,
         mode: None,
         integer_policy: IntegerPolicy::Wrapping,
+        strings_model: Default::default(),
     };
 
     let response = FrontendCompiler.compile(&request);
@@ -1043,6 +1044,7 @@ fn compiler_api_rejects_unsupported_target() {
         edition: Edition::V0_1,
         mode: None,
         integer_policy: IntegerPolicy::Wrapping,
+        strings_model: Default::default(),
     };
     let response = FrontendCompiler.compile(&request);
     assert!(response.program.is_none(), "expected failure");
