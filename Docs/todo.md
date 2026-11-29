@@ -450,16 +450,81 @@ and `PV-04` are proven; the rest are scheduled here.
 
 ## 1.4.0 - more language surfaces (next objective after 1.3)
 
-One release per surface, in the order taken up:
+Full plan, design records, and acceptance criteria:
+[`Report/LanguageSurfaces-1.4.md`](Report/LanguageSurfaces-1.4.md). Work one
+surface at a time; after each one, merge `refs/heads/master` into this branch
+per [`WORKFLOW-1.4.md`](../WORKFLOW-1.4.md).
 
-- [ ] Rust target and interop.
-- [ ] Go target and interop.
-- [ ] Lua target and interop.
-- [ ] Ruby target and interop.
-- [ ] Java target and interop.
-- [ ] WebAssembly as a managed target, including garbage collection in linear
-      memory.
-- [ ] First-party machine-code backend, replacing the generate-C path.
+### Rust — `LS-RUST-01`…`10`
+
+- [ ] `01` decision record (target id, modes, ABI, unsupported subset); `02` type
+      map; `03` ownership/GC boundary.
+- [ ] `04` compiler API target and `rust-source` artifacts; `05`
+      `astra-codegen-rust`; `06` toolchain/`doctor` rung.
+- [ ] `07` Cargo adapter parity and lockfile tests; `08` `foreign module`,
+      panic/error mapping, `@script:rust` deferred.
+- [ ] `09` conformance + rejects + gap ledger; `10` spec/README/example/CHANGELOG.
+
+### Go — `LS-GO-01`…`10`
+
+- [ ] `01` decision record; `02` type map; `03` goroutine/channel/cancellation
+      mapping; `04` compiler API.
+- [ ] `05` `astra-codegen-go`; `06` Go toolchain and offline cache.
+- [ ] `07` new `go:` NoPM adapter (module proxy, checksums, no lifecycle scripts);
+      `08` FFI and panic recovery.
+- [ ] `09` conformance + rejects + CI; `10` docs and example module.
+
+### Lua — `LS-LUA-01`…`10`
+
+- [ ] `01` decision record (Lua version/JIT, modes); `02` numeric/string/table
+      type map; `03` Lua↔Neo GC isolation.
+- [ ] `04` compiler API; `05` `astra-codegen-lua`; `06` `lua`/`luajit` toolchain.
+- [ ] `07` `luarocks:` adapter; `08` `foreign module` and `pcall` error mapping.
+- [ ] `09` conformance (excluding unsupported numeric semantics) + rejects;
+      `10` docs and example.
+
+### Ruby — `LS-RUBY-01`…`10`
+
+- [ ] `01` decision record (GVL, modes); `02` type map; `03` Fiber/Thread and
+      Queue mapping.
+- [ ] `04` compiler API; `05` `astra-codegen-ruby`; `06` Ruby toolchain.
+- [ ] `07` `gem:` adapter; `08` foreign modules and typed rescue mapping.
+- [ ] `09` conformance + rejects + CI; `10` docs and example.
+
+### Java — `LS-JAVA-01`…`10`
+
+- [ ] `01` decision record (JVM modes, JNI policy); `02` JVM type map;
+      `03` GC/exception boundary.
+- [ ] `04` compiler API and class/JAR artifacts; `05` `astra-codegen-java`;
+      `06` JDK toolchain.
+- [ ] `07` `maven:` adapter; `08` JVM interop and `@script:java` deferral.
+- [ ] `09` conformance + rejects + CI; `10` docs and example JAR project.
+
+### WebAssembly managed target — `LS-WASM-01`…`10`
+
+- [ ] `01` target ABI/runtime design (`wasm32-web`, `wasm32-wasi`); `02` managed
+      allocator in linear memory; `03` GC-001 Phase D.
+- [ ] `04` C-to-Wasm compile path and pinned toolchain; `05` typed IR and module
+      linking.
+- [ ] `06` host bindings and capability policy; `07` package target filtering;
+      `08` conformance + gap ledger.
+- [ ] `09` size/DWARF/source maps/`doctor` rung; `10` docs and examples.
+
+### First-party machine-code backend — `LS-MC-01`…`11`
+
+- [ ] `01` SSA-like IR design with the C backend as oracle; `02` IR verifier and
+      `astra ir` dumps; `03` Tier-1 target descriptions.
+- [ ] `04` instruction selection/scheduling/register allocation; `05` GC stack
+      maps; `06` object emission and library artifacts.
+- [ ] `07` debug info/determinism; `08` named optimization pipelines.
+- [ ] `09` C-backend parity + fuzz gate; `10` opt-in → default migration with
+      C fallback; `11` docs, rollback plan, CHANGELOG.
+
+### Exit gate
+
+- [ ] All decision records and task lists above are checked with committed
+      evidence; every claimed conformance subset passes with an honest gap
+      ledger; no target silently degrades; this branch is synced from `master`.
 
 ## 1.5.0 - full language suite (modes, tags, dependencies, packages)
 

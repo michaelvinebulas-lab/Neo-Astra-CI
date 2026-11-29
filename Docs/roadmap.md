@@ -145,6 +145,9 @@ new edition gate or an additive release.
 
 ### 1.4.0 - More language surfaces (next objective after 1.3)
 
+Full task list and decision-record plan:
+[`Report/LanguageSurfaces-1.4.md`](Report/LanguageSurfaces-1.4.md).
+
 One release per surface, in the order we take them up:
 
 - Rust, Go, Lua, Ruby, and Java as build targets and interop surfaces, following
