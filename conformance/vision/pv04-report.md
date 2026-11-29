@@ -1,6 +1,6 @@
 # PV-04 evidence report
 
-Generated: 2026-11-29T13:09:18.977Z
+Generated: 2026-11-29T13:44:05.209Z
 Sources: `conformance/vision/pv04-managed.ns`, `pv04-manual.ns`, and `pv04-ns6002.ns`.
 Manifests: `conformance/vision/pv04/{managed,manual,ns6002}/`.
 Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).

@@ -25,7 +25,7 @@ Neo Astra `1.2.0` is out. The table below is the current support contract.
 | Plugin host | **Later** | Not shipped. |
 | Wasm execution backend | **Later** | Not shipped. |
 | Browser playground | **Shipped** | <https://luminousvalentine-cell.github.io/Neo-Astra-Playground/> |
-| Scoped tasks / channels (native) | **Preview** | OS threads and bounded channels work; Web Worker code generation is deferred. |
+| Scoped tasks / channels | **Preview** | Native threads and JS Web Workers for capture-free spawn bodies; TypeScript stays eager inline. |
 
 Modes are enforced from annotations and built-ins today. An explicit `@requires` that is narrower than a discovered requirement fails with `NS5001`; a project that needs both `web` and `system` fails with `NS5006`; a scoped block that tries to widen fails with `NS5002`.
 

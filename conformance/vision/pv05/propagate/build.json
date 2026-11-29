@@ -1,0 +1,8 @@
+{
+  "build": { "defaultTarget": "js" },
+  "targets": {
+    "js": { "backend": "js", "outDir": "dist/js" },
+    "native": { "backend": "native", "outDir": "dist/native" }
+  },
+  "nova": { "entry": "src/main.ns" }
+}

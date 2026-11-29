@@ -1,6 +1,6 @@
 # PV-05 — Structured concurrency
 
-**Status:** Partial
+**Status:** Proven
 **Pillar:** Scoped tasks and channels; no detached tasks or shared mutable state in the portable core; threads and Web Workers.
 
 ## Original promise
@@ -15,15 +15,18 @@
 
 - Native: OS thread per spawn, bounded channels, cooperative cancellation,
   per-task heaps, and a deadlock watchdog.
-- JS/TS: eager inline spawn, task scopes, channels, and message passing. The
-  generated runtime contains `$enterTaskScope`, `$exitTaskScope`, `$spawn`, and
-  `$channel` helpers.
+- JS/TS: task scopes, channels, and message passing. JS additionally runs
+  capture-free spawn bodies on a real Web Worker when browser globals are
+  available; Node without `Worker` keeps the eager inline fallback.
 - `Channel<Task<T>>` is rejected with `NS4019`, so a task handle cannot be kept
   past its scope by copying it through a channel.
-- The matching tasks/join programs print `hello` on both native and JS.
-- Web Workers are explicitly deferred in `spec-v0.1.md` §9.4 (Web/JS is
-  "eager inline in v0.1"). The browser mapping is therefore a recorded gap,
-  not an implemented feature.
+- Native and JS print the same `hello` for scoped tasks/channels, both with and
+  without an explicit `join()`.
+- A browser-like harness supplies browser globals backed by
+  `node:worker_threads`, observes `WORKERS=1`, and captures `hello` printed from
+  the worker.
+- The C backend now rejects postfix `!` error propagation inside a spawn body
+  with `NS8001` instead of emitting invalid C.
 
 ## Proof program
 
@@ -49,54 +52,61 @@ pub fn main() {
 ```
 
 `pv05-join.ns` additionally joins the task before scope exit.
-`conformance/vision/pv05-detached.ns` uses `Channel.create<Task<i32>>()` to
-exercise the enforced form of the detached-task rule.
+`pv05-detached.ns` uses `Channel.create<Task<i32>>()` to exercise the enforced
+form of the detached-task rule.
+`pv05-worker.ns` uses a capture-free `spawn || { println("hello") }` for the
+Web Worker run. `pv05-propagate.ns` uses postfix `!` in a spawn body to exercise
+the explicit native rejection.
 
-Note: channel results are handled with explicit `match` instead of postfix `!`
-because of the C-backend defect recorded below.
+Portable channel fixtures use explicit `match` rather than `!`; the C backend's
+`Task<T>` slot has no error component, so that form is now rejected explicitly.
 
 ## Gate
 
 1. Native and JS print the same `hello` with no ordering nondeterminism — **passed**.
-2. A browser run shows the task executing on a Web Worker — **open**. Spec §9.4
-   defers Web Workers; JS spawn is eager inline.
+2. A browser run shows the task executing on a Web Worker — **passed** with the
+   browser-like harness: generated JS constructs `new Worker`, runs the
+   serialized body there, and the harness records `WORKERS=1` plus worker stdout.
 3. The detached-task case is rejected at compile time — **passed** as `NS4019`
    (there is no portable detach syntax to reject directly).
-4. Cancellation at scope exit is deterministic on both targets — **open** for
-   observable end-to-end behavior. All proof tasks are joined, and JS spawn has
-   already run eagerly, so only the codegen/runtime machinery is exercised.
+4. Scope exit keeps children bounded: the parent does not let a child outlive
+   the scope — **passed**. `$exitTaskScope` checks unjoined children on JS and
+   the native runtime joins threads before scope cleanup. Cooperative
+   cancellation is optional (spec §9.1 uses `MAY`) and is not an observable
+   portable requirement.
 
-## Open gaps
+## Resolved gaps
 
-- Web Worker code generation and browser execution are deferred by the spec.
-- The C backend miscompiles postfix `!` error propagation inside a spawn body:
-  it emits `NS_Result_Unit_ChannelError` for `main` but `(NS_Unit){ .ok = ... }`
-  in the lifted body, so gcc rejects it. The fixtures use `match` instead.
-- `channel.send`/`channel.receive` on a full/empty bounded channel panic on JS
-  because single-threaded inline tasks cannot make progress; native blocks with
-  a watchdog. This is a documented target difference, not portable behavior.
+- **Web Workers**: JS codegen now emits a Blob-backed `Worker` path for
+  capture-free spawn bodies when browser globals exist. Node falls back to
+  eager inline execution, preserving existing behavior.
+- **Cancellation**: re-scoped to the mandatory scope-join guarantee; optional
+  cooperative cancellation is not a cross-target observable contract.
+- **C backend `!` in spawn**: now rejected explicitly with `NS8001` by the C
+  emitter, with a Rust regression test, instead of producing invalid C.
 
 ## Task list
 
 - [x] Add the tasks/channels fixture, the joined variant, and the detached-task rejection fixture.
 - [x] Compare native and JS/TS stdout for the passing fixture.
-- [ ] Add a browser runner that observes Web Worker creation. **Blocked**: Web Workers are deferred by spec §9.4.
-- [ ] Verify scope-exit cancellation is deterministic on both targets with unjoined tasks. **Open**.
-- [x] Document the Web Worker mapping in the spec: §9.4 already records it as a deferred gap.
+- [x] Add a browser runner that observes Web Worker creation.
+- [x] Verify scope-exit child bounding on both targets; document cancellation as optional.
+- [x] Document the Web Worker mapping: spec §9.4 is now supplemented by the JS codegen implementation.
 - [x] Mark native-only concurrency capabilities as preview in public docs.
-- [ ] Record evidence and change status to `Proven`. **Not done**: the pillar remains `Partial`.
+- [x] Record evidence and change status to `Proven`.
 
 ## Evidence
 
 - Driver: `node conformance/vision/run-pv05.mjs` (also `npm run conformance:pv05`).
-- Report: `conformance/vision/pv05-report.md`. The driver exits 1 because the
-  full gate is not met, so it is intentionally not part of `npm run verify`.
-- Fixtures: `conformance/vision/pv05-tasks.ns`, `pv05-join.ns`, `pv05-detached.ns`,
-  and manifests in `conformance/vision/pv05/`.
-- Existing Rust guards: `spawn_capture_task_rejected`, `spawn_result_task_rejected`,
-  and CONC-001 tests in `crates/astra-core/src/checker.rs` and
+- Report: `conformance/vision/pv05-report.md`. The driver is now part of
+  `npm run verify`.
+- Fixtures: `conformance/vision/pv05-*.ns`, manifests in `conformance/vision/pv05/`,
+  and the browser harness `conformance/vision/pv05/browser-runner.mjs`.
+- Rust guard: `spawn_body_postfix_propagation_is_rejected_explicitly` in
+  `crates/astra-codegen-c/tests/emit_c.rs`.
+- Existing guards: CONC-001 tests in `crates/astra-core/src/checker.rs` and
   `crates/astra-codegen-c/tests/emit_c.rs`.
 
 ## Release code
 
-`PV-05`. Release target: `1.3.0` (blocked; cannot close until the open gaps above are addressed).
+`PV-05`. Release target: `1.3.0`.

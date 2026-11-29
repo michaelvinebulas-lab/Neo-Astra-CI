@@ -1,0 +1,9 @@
+// PV-05 Web Worker fixture. The spawn body captures nothing, so it can be
+// serialized into a Blob worker; the browser-like runner observes a real Worker.
+module app.worker
+
+pub fn main() {
+    spawn || {
+        println("hello")
+    }
+}

@@ -154,6 +154,7 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
         fresh: 0,
         cur_ret: Type::Unit,
         cur_err: None,
+        in_spawn_body: false,
         expected: None,
         instantiations: BTreeMap::new(),
         pending_instantiations: VecDeque::new(),
@@ -283,6 +284,7 @@ pub fn emit_project(
             fresh: 0,
             cur_ret: Type::Unit,
             cur_err: None,
+            in_spawn_body: false,
             expected: None,
             instantiations: BTreeMap::new(),
             pending_instantiations: VecDeque::new(),
@@ -630,6 +632,10 @@ struct Emitter<'a> {
     fresh: usize,
     cur_ret: Type,
     cur_err: Option<Type>,
+    /// True while emitting a lifted `spawn` body. Error propagation with
+    /// postfix `!` cannot be represented by the native `Task<T>` slot, so it
+    /// is rejected explicitly instead of emitting invalid C.
+    in_spawn_body: bool,
     /// Expected type at the current value position (a `let` annotation, a
     /// function's return type, or a match arm's unified type). Bare `None` is
     /// annotated `Option<Unknown>` by the checker, so it materializes the
@@ -4241,6 +4247,7 @@ impl<'a> Emitter<'a> {
         let saved_roots = self.roots.take();
         let saved_ret = std::mem::replace(&mut self.cur_ret, inner.clone());
         let saved_err = self.cur_err.take();
+        let saved_in_spawn = std::mem::replace(&mut self.in_spawn_body, true);
         let saved_pin = std::mem::replace(&mut self.pin_returns, false);
         let saved_defers = std::mem::take(&mut self.defers);
         let saved_tasks = std::mem::take(&mut self.scope_tasks);
@@ -4289,6 +4296,7 @@ impl<'a> Emitter<'a> {
         self.roots = saved_roots;
         self.cur_ret = saved_ret;
         self.cur_err = saved_err;
+        self.in_spawn_body = saved_in_spawn;
         self.pin_returns = saved_pin;
         self.defers = saved_defers;
         self.scope_tasks = saved_tasks;
@@ -5152,6 +5160,16 @@ impl<'a> Emitter<'a> {
     }
 
     fn propagate_c(&mut self, inner: &Expr) -> String {
+        if self.in_spawn_body {
+            // A lifted task body writes into `Task<T>`, which has no error
+            // slot. Reject explicitly rather than emitting a Result-shaped
+            // return into a plain `T` closure (the old silent miscompile).
+            self.tcx.rejects.push(reject(
+                "NS8001",
+                "postfix error propagation inside a spawn body is not supported by the C backend; handle the result with match",
+            ));
+            return "(NS_Unit){0}".to_owned();
+        }
         // `expr!`: evaluate the fallible inner, and if it failed, return the
         // error from the enclosing function.
         let result_ty = self.materialized_result_type(inner);
