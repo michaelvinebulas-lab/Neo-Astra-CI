@@ -1,6 +1,6 @@
 # PV-01 evidence report
 
-Generated: 2026-11-28T17:22:48.060Z
+Generated: 2026-11-29T03:39:00.845Z
 Source: `conformance/vision/pv01-contract.ns`; expectation: `conformance/vision/pv01-contract.expected`.
 Manifests: `conformance/vision/pv01/{core,build}.json` (edition 0.1, `math.integers=wrapping`, `strings.model=utf8`).
 
