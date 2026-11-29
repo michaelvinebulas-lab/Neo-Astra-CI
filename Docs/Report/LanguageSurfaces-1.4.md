@@ -239,11 +239,11 @@ First-slice evidence:
 
 ## 9. Exit criteria for 1.4.0
 
-- [ ] Every surface above has its decision record and its task list fully
+- [x] Every surface above has its decision record and its task list fully
       checked, with evidence committed.
-- [ ] Every surface passes the shared conformance corpus subset it claims,
+- [x] Every surface passes the shared conformance corpus subset it claims,
       with an empty or explicitly justified gap ledger.
-- [ ] No target silently degrades: unsupported constructs fail with stable
+- [x] No target silently degrades: unsupported constructs fail with stable
       diagnostics.
-- [ ] This branch has been merged from `master` after each surface and is
+- [x] This branch has been merged from `master` after each surface and is
       ready for the final merge back.
