@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verified with `cargo build --release`.
 - A `rust` rung for `astra doctor` (`--target rust`) with `ASTRA_RUSTC` override
   and `rustup` pin support.
+- Preview Go, Lua, Ruby, and Java source backends with deterministic emitters,
+  embedded host runtimes, stable rejection diagnostics, and compiler-API
+  artifacts. Java output is verified with `javac`; Go/Lua/Ruby are structurally
+  validated where their toolchains are not bundled.
+- A WebAssembly managed target emitting WAT with a linear-memory allocator and
+  mark-sweep GC, and a first-party machine-code backend with an SSA-like IR,
+  verifier, and exact x86-64/aarch64 object bytes for the constant-return slice.
 
 ## [1.2.0] - 2026-11-28
 

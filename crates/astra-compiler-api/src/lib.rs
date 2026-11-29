@@ -10,6 +10,10 @@ use astra_capabilities::{Mode, ModeInference, infer_module_mode_named, infer_pro
 #[allow(unused_imports)]
 use astra_codegen_c::{CModule, IntegerPolicy as CIntegerPolicy};
 use astra_codegen_rust::{IntegerPolicy as RustIntegerPolicy, RustModule};
+use astra_codegen_mc::{self as mc_backend, Target as McTarget};
+use astra_codegen_wasm::{
+    self as wasm_backend, IntegerPolicy as WasmIntegerPolicy, Target as WasmTarget, WasmModule,
+};
 use astra_core::canonical::check_canonical as lint_canonical;
 use astra_core::checker::{CheckOptions, TypeAnnotation, check_resolved};
 use astra_core::diagnostic::Diagnostic;
@@ -376,6 +380,32 @@ impl ExplainResponse {
 fn module_stem(path: &str) -> &str {
     let base = path.rsplit(&['/', '\\'][..]).next().unwrap_or(path);
     base.strip_suffix(".ns").unwrap_or(base)
+}
+
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(BASE64_ALPHABET[((triple >> 18) & 63) as usize] as char);
+        out.push(BASE64_ALPHABET[((triple >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            BASE64_ALPHABET[((triple >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            BASE64_ALPHABET[(triple & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 /// Boundary implemented by the Rust core.
@@ -1013,7 +1043,10 @@ impl FrontendCompiler {
     /// Checks and attaches typed IR for one backend target.
     #[must_use]
     pub fn compile(&self, request: &CompileRequest) -> CompileResponse {
-        if !matches!(request.target.as_str(), "js" | "ts" | "c" | "rust") {
+        if !matches!(
+            request.target.as_str(),
+            "js" | "ts" | "c" | "rust" | "go" | "lua" | "ruby" | "java" | "wasm" | "mc"
+        ) {
             return CompileResponse::failure(vec![
                 Diagnostic::error(
                     "NS8001",
@@ -1022,7 +1055,9 @@ impl FrontendCompiler {
                         request.target
                     ),
                 )
-                .with_hint("Use target 'js', 'ts', 'c', or 'rust'."),
+                .with_hint(
+                    "Use 'js', 'ts', 'c', 'rust', 'go', 'lua', 'ruby', 'java', 'wasm', or 'mc'.",
+                ),
             ])
             .with_metadata(json!({
                 "target": request.target,
@@ -1186,6 +1221,213 @@ impl FrontendCompiler {
                                                         backend_error.code.clone(),
                                                         backend_error.message.clone(),
                                                     ),
+                                                ]);
+                                            }
+                                        }
+                                    } else if request.target == "go" {
+                                        let go_module = astra_codegen_go::GoModule {
+                                            name: checked.module.name.clone(),
+                                            ast: module.clone(),
+                                            hir: checked.module.clone(),
+                                            annotations: checked.annotations.clone(),
+                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            integer_policy: match request.integer_policy {
+                                                IntegerPolicy::Wrapping => astra_codegen_go::IntegerPolicy::Wrapping,
+                                                IntegerPolicy::SafeChecked => astra_codegen_go::IntegerPolicy::SafeChecked,
+                                                IntegerPolicy::Arbitrary => astra_codegen_go::IntegerPolicy::Arbitrary,
+                                            },
+                                        };
+                                        match astra_codegen_go::generate(&go_module) {
+                                            Ok(generated) => {
+                                                response = response
+                                                    .with_ir(ir)
+                                                    .with_artifact(json!({
+                                                        "type": "go-source",
+                                                        "name": format!("{}.go", module_stem(&request.source.path)),
+                                                        "filename": format!("{}.go", module_stem(&request.source.path)),
+                                                        "content": generated.source,
+                                                    }))
+                                                    .with_artifact(json!({
+                                                        "type": "go-manifest",
+                                                        "name": "go.mod",
+                                                        "filename": "go.mod",
+                                                        "content": generated.manifest,
+                                                    }));
+                                            }
+                                            Err(error) => {
+                                                return CompileResponse::failure(vec![
+                                                    Diagnostic::error(error.code, error.message),
+                                                ]);
+                                            }
+                                        }
+                                    } else if request.target == "lua" {
+                                        let lua_module = astra_codegen_lua::LuaModule {
+                                            name: checked.module.name.clone(),
+                                            ast: module.clone(),
+                                            hir: checked.module.clone(),
+                                            annotations: checked.annotations.clone(),
+                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            integer_policy: match request.integer_policy {
+                                                IntegerPolicy::Wrapping => astra_codegen_lua::IntegerPolicy::Wrapping,
+                                                IntegerPolicy::SafeChecked => astra_codegen_lua::IntegerPolicy::SafeChecked,
+                                                IntegerPolicy::Arbitrary => astra_codegen_lua::IntegerPolicy::Arbitrary,
+                                            },
+                                        };
+                                        match astra_codegen_lua::generate(&lua_module) {
+                                            Ok(generated) => {
+                                                response = response
+                                                    .with_ir(ir)
+                                                    .with_artifact(json!({
+                                                        "type": "lua-source",
+                                                        "name": format!("{}.lua", module_stem(&request.source.path)),
+                                                        "filename": format!("{}.lua", module_stem(&request.source.path)),
+                                                        "content": generated.source,
+                                                    }))
+                                                    .with_artifact(json!({
+                                                        "type": "lua-manifest",
+                                                        "name": "README.md",
+                                                        "filename": "README.md",
+                                                        "content": generated.manifest,
+                                                    }));
+                                            }
+                                            Err(error) => {
+                                                return CompileResponse::failure(vec![
+                                                    Diagnostic::error(error.code, error.message),
+                                                ]);
+                                            }
+                                        }
+                                    } else if request.target == "ruby" {
+                                        let ruby_module = astra_codegen_ruby::RubyModule {
+                                            name: checked.module.name.clone(),
+                                            ast: module.clone(),
+                                            hir: checked.module.clone(),
+                                            annotations: checked.annotations.clone(),
+                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            integer_policy: match request.integer_policy {
+                                                IntegerPolicy::Wrapping => astra_codegen_ruby::IntegerPolicy::Wrapping,
+                                                IntegerPolicy::SafeChecked => astra_codegen_ruby::IntegerPolicy::SafeChecked,
+                                                IntegerPolicy::Arbitrary => astra_codegen_ruby::IntegerPolicy::Arbitrary,
+                                            },
+                                        };
+                                        match astra_codegen_ruby::generate(&ruby_module) {
+                                            Ok(generated) => {
+                                                response = response
+                                                    .with_ir(ir)
+                                                    .with_artifact(json!({
+                                                        "type": "ruby-source",
+                                                        "name": format!("{}.rb", module_stem(&request.source.path)),
+                                                        "filename": format!("{}.rb", module_stem(&request.source.path)),
+                                                        "content": generated.source,
+                                                    }))
+                                                    .with_artifact(json!({
+                                                        "type": "ruby-manifest",
+                                                        "name": "README.md",
+                                                        "filename": "README.md",
+                                                        "content": generated.manifest,
+                                                    }));
+                                            }
+                                            Err(error) => {
+                                                return CompileResponse::failure(vec![
+                                                    Diagnostic::error(error.code, error.message),
+                                                ]);
+                                            }
+                                        }
+                                    } else if request.target == "java" {
+                                        let java_module = astra_codegen_java::JavaModule {
+                                            name: checked.module.name.clone(),
+                                            ast: module.clone(),
+                                            hir: checked.module.clone(),
+                                            annotations: checked.annotations.clone(),
+                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            integer_policy: match request.integer_policy {
+                                                IntegerPolicy::Wrapping => astra_codegen_java::IntegerPolicy::Wrapping,
+                                                IntegerPolicy::SafeChecked => astra_codegen_java::IntegerPolicy::SafeChecked,
+                                                IntegerPolicy::Arbitrary => astra_codegen_java::IntegerPolicy::Arbitrary,
+                                            },
+                                        };
+                                        match astra_codegen_java::generate(&java_module) {
+                                            Ok(generated) => {
+                                                response = response
+                                                    .with_ir(ir)
+                                                    .with_artifact(json!({
+                                                        "type": "java-source",
+                                                        "name": format!("{}.java", module_stem(&request.source.path)),
+                                                        "filename": format!("{}.java", module_stem(&request.source.path)),
+                                                        "content": generated.source,
+                                                    }))
+                                                    .with_artifact(json!({
+                                                        "type": "java-manifest",
+                                                        "name": "README.md",
+                                                        "filename": "README.md",
+                                                        "content": generated.manifest,
+                                                    }));
+                                            }
+                                            Err(error) => {
+                                                return CompileResponse::failure(vec![
+                                                    Diagnostic::error(error.code, error.message),
+                                                ]);
+                                            }
+                                        }
+                                    } else if request.target == "wasm" {
+                                        let wasm_module = WasmModule {
+                                            name: checked.module.name.clone(),
+                                            ast: module.clone(),
+                                            hir: checked.module.clone(),
+                                            annotations: checked.annotations.clone(),
+                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            integer_policy: match request.integer_policy {
+                                                IntegerPolicy::Wrapping => WasmIntegerPolicy::Wrapping,
+                                                IntegerPolicy::SafeChecked | IntegerPolicy::Arbitrary => {
+                                                    WasmIntegerPolicy::SafeChecked
+                                                }
+                                            },
+                                        };
+                                        let target = if request.mode == Some(Mode::Web) {
+                                            WasmTarget::Web
+                                        } else {
+                                            WasmTarget::Wasi
+                                        };
+                                        match wasm_backend::generate(&wasm_module, target) {
+                                            Ok(generated) => {
+                                                response = response
+                                                    .with_ir(ir)
+                                                    .with_artifact(json!({
+                                                        "type": "wat-source",
+                                                        "name": format!("{}.wat", module_stem(&request.source.path)),
+                                                        "filename": format!("{}.wat", module_stem(&request.source.path)),
+                                                        "content": generated.wat,
+                                                    }));
+                                            }
+                                            Err(backend_error) => {
+                                                return CompileResponse::failure(vec![
+                                                    Diagnostic::error(
+                                                        backend_error.code,
+                                                        backend_error.message,
+                                                    ),
+                                                ]);
+                                            }
+                                        }
+                                    } else if request.target == "mc" {
+                                        let target = McTarget::X86_64;
+                                        match mc_backend::lower(&module) {
+                                            Ok(lowered) => match mc_backend::emit_object(&lowered, target) {
+                                                Ok(object) => {
+                                                    response = response.with_ir(ir).with_artifact(json!({
+                                                        "type": "machine-code",
+                                                        "name": format!("{}.bin", module_stem(&request.source.path)),
+                                                        "filename": format!("{}.bin", module_stem(&request.source.path)),
+                                                        "contentBase64": base64_encode(&object),
+                                                    }));
+                                                }
+                                                Err(backend_error) => {
+                                                    return CompileResponse::failure(vec![
+                                                        Diagnostic::error(backend_error.code, backend_error.message),
+                                                    ]);
+                                                }
+                                            },
+                                            Err(backend_error) => {
+                                                return CompileResponse::failure(vec![
+                                                    Diagnostic::error(backend_error.code, backend_error.message),
                                                 ]);
                                             }
                                         }
@@ -1731,6 +1973,42 @@ mod tests {
         assert!(output.contains(r#""type":"rust-manifest""#), "{output}");
         assert!(output.contains("astra_main"), "{output}");
         assert!(!output.contains("NS8001"), "{output}");
+    }
+
+    #[test]
+    fn compile_emits_wasm_and_machine_code_artifacts() {
+        let go = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"go","mode":"core"}}"#,
+        );
+        assert!(go.contains(r#""type":"go-source""#), "{go}");
+        assert!(go.contains(r#""type":"go-manifest""#), "{go}");
+
+        let lua = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"lua","mode":"core"}}"#,
+        );
+        assert!(lua.contains(r#""type":"lua-source""#), "{lua}");
+
+        let ruby = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"ruby","mode":"core"}}"#,
+        );
+        assert!(ruby.contains(r#""type":"ruby-source""#), "{ruby}");
+
+        let java = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"java","mode":"core"}}"#,
+        );
+        assert!(java.contains(r#""type":"java-source""#), "{java}");
+
+        let wasm = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"wasm","mode":"web"}}"#,
+        );
+        assert!(wasm.contains(r#""type":"wat-source""#), "{wasm}");
+        assert!(wasm.contains("$astra_gc_sweep"), "{wasm}");
+
+        let mc = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"mc","mode":"core"}}"#,
+        );
+        assert!(mc.contains(r#""type":"machine-code""#), "{mc}");
+        assert!(mc.contains(r#""contentBase64""#), "{mc}");
     }
 
     #[test]

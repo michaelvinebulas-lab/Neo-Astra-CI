@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `cargo build --release` stress programs.
 - `astra doctor --target rust` resolves `rustc` through `ASTRA_RUSTC`, a rustup
   pin, or PATH without downloads.
+- Preview Go, Lua, Ruby, and Java source backends plus a WebAssembly managed
+  target and an opt-in first-party machine-code backend.
 
 - The Apache-2.0 license, a `NOTICE` file, and `CONTRIBUTORS.md`.
 - The public onboarding files: `README.md`, `INSTALL.md`, `SECURITY.md`, `CONTRIBUTING.md`, `.github/CODEOWNERS`, and `examples/hello`.

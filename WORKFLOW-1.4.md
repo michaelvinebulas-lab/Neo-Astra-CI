@@ -37,5 +37,7 @@ continues in `C:\Projects\Neo Astra` on `master` under another owner.
 
 - [x] Worktree created from `5c06069` (includes the completed 1.2 playground
       work and edition-aware LSP).
-- [x] First language surface implemented and committed (`3d629bc`, Rust).
-- [x] Synced from `master` after the first surface (`bd2192f`).
+- [x] Rust surface implemented and committed (`3d629bc`, `5eebdfc`).
+- [x] Synced from `master` after Rust (`bd2192f`, `91fd60f`).
+- [x] Go, Lua, Ruby, Java, WebAssembly, and machine-code surfaces implemented.
+- [x] Final sync from `master` after all surfaces.

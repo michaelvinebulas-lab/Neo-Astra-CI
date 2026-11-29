@@ -177,6 +177,12 @@ impl ProjectManifests {
             "native" | "c" => "c".to_owned(),
             "ts" => "ts".to_owned(),
             "rust" => "rust".to_owned(),
+            "go" => "go".to_owned(),
+            "lua" => "lua".to_owned(),
+            "ruby" => "ruby".to_owned(),
+            "java" => "java".to_owned(),
+            "wasm" | "wasm32-web" | "wasm32-wasi" => "wasm".to_owned(),
+            "mc" | "native-mc" => "mc".to_owned(),
             _ => "js".to_owned(),
         }
     }
@@ -2043,7 +2049,7 @@ mod tests {
 
     #[test]
     fn parse_target_accepts_known_targets() {
-        for t in ["js", "ts", "c", "rust"] {
+        for t in ["js", "ts", "c", "rust", "wasm", "mc"] {
             assert!(parse_target(t).is_ok(), "{t}");
         }
     }

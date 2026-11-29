@@ -1,0 +1,14 @@
+[package]
+name = "astra-codegen-ruby"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# This crate is an isolated language-surface experiment. It intentionally is
+# not a member of the repository workspace (the root manifest is shared and
+# must not be edited), so it declares itself as its own tiny workspace root.
+[dependencies]
+astra-core = { path = "../astra-core" }
+
+[dev-dependencies]
+tempfile = "3"

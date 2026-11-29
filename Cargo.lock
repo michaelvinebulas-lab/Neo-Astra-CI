@@ -50,6 +50,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "astra-codegen-go"
+version = "0.1.0"
+dependencies = [
+ "astra-core",
+ "tempfile",
+]
+
+[[package]]
+name = "astra-codegen-java"
+version = "0.1.0"
+dependencies = [
+ "astra-core",
+ "tempfile",
+]
+
+[[package]]
+name = "astra-codegen-lua"
+version = "1.2.0"
+dependencies = [
+ "astra-core",
+ "tempfile",
+]
+
+[[package]]
+name = "astra-codegen-mc"
+version = "1.2.0"
+dependencies = [
+ "astra-core",
+ "tempfile",
+]
+
+[[package]]
+name = "astra-codegen-ruby"
+version = "0.1.0"
+dependencies = [
+ "astra-core",
+ "tempfile",
+]
+
+[[package]]
 name = "astra-codegen-rust"
 version = "1.2.0"
 dependencies = [
@@ -60,12 +100,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "astra-codegen-wasm"
+version = "1.2.0"
+dependencies = [
+ "astra-capabilities",
+ "astra-core",
+ "tempfile",
+]
+
+[[package]]
 name = "astra-compiler-api"
 version = "1.2.0"
 dependencies = [
  "astra-capabilities",
  "astra-codegen-c",
+ "astra-codegen-go",
+ "astra-codegen-java",
+ "astra-codegen-lua",
+ "astra-codegen-mc",
+ "astra-codegen-ruby",
  "astra-codegen-rust",
+ "astra-codegen-wasm",
  "astra-core",
  "serde",
  "serde_json",

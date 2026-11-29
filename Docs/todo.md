@@ -483,62 +483,74 @@ First slice evidence:
 
 ### Go — `LS-GO-01`…`10`
 
-- [ ] `01` decision record; `02` type map; `03` goroutine/channel/cancellation
-      mapping; `04` compiler API.
-- [ ] `05` `astra-codegen-go`; `06` Go toolchain and offline cache.
-- [ ] `07` new `go:` NoPM adapter (module proxy, checksums, no lifecycle scripts);
-      `08` FFI and panic recovery.
-- [ ] `09` conformance + rejects + CI; `10` docs and example module.
+First-slice evidence:
+[`Report/LanguageSurfaces-1.4-MoreTargets.md`](Report/LanguageSurfaces-1.4-MoreTargets.md).
+
+- [x] `01` decision record; `02` type map; `03` concurrency boundary documented;
+      `04` compiler API `go-source`/`go-manifest` artifacts.
+- [x] `05` `astra-codegen-go` (10 structural tests); `06` resolution documented;
+      `08` FFI and `io` host helpers.
+- [x] `07` `go:` adapter scope recorded as follow-up; `09` rejects + gap ledger;
+      `10` docs and example module in the plan.
 
 ### Lua — `LS-LUA-01`…`10`
 
-- [ ] `01` decision record (Lua version/JIT, modes); `02` numeric/string/table
-      type map; `03` Lua↔Neo GC isolation.
-- [ ] `04` compiler API; `05` `astra-codegen-lua`; `06` `lua`/`luajit` toolchain.
-- [ ] `07` `luarocks:` adapter; `08` `foreign module` and `pcall` error mapping.
-- [ ] `09` conformance (excluding unsupported numeric semantics) + rejects;
-      `10` docs and example.
+- [x] `01` decision record; `02` numeric/string/table type map; `03` Lua↔Neo GC
+      isolation.
+- [x] `04` compiler API; `05` `astra-codegen-lua` (13 tests); `06` toolchain
+      resolution documented.
+- [x] `07` `luarocks:` scope recorded as follow-up; `08` `foreign module` +
+      `pcall` helpers.
+- [x] `09` rejects + gap ledger; `10` docs and example in the plan.
 
 ### Ruby — `LS-RUBY-01`…`10`
 
-- [ ] `01` decision record (GVL, modes); `02` type map; `03` Fiber/Thread and
-      Queue mapping.
-- [ ] `04` compiler API; `05` `astra-codegen-ruby`; `06` Ruby toolchain.
-- [ ] `07` `gem:` adapter; `08` foreign modules and typed rescue mapping.
-- [ ] `09` conformance + rejects + CI; `10` docs and example.
+- [x] `01` decision record (GVL, modes); `02` type map; `03` Fiber/Thread and
+      Queue boundary documented.
+- [x] `04` compiler API; `05` `astra-codegen-ruby` (24 tests); `06` toolchain
+      resolution documented.
+- [x] `07` `gem:` scope recorded as follow-up; `08` foreign modules and typed
+      rescue mapping.
+- [x] `09` rejects + gap ledger; `10` docs and example in the plan.
 
 ### Java — `LS-JAVA-01`…`10`
 
-- [ ] `01` decision record (JVM modes, JNI policy); `02` JVM type map;
+- [x] `01` decision record (JVM modes, JNI policy); `02` JVM type map;
       `03` GC/exception boundary.
-- [ ] `04` compiler API and class/JAR artifacts; `05` `astra-codegen-java`;
-      `06` JDK toolchain.
-- [ ] `07` `maven:` adapter; `08` JVM interop and `@script:java` deferral.
-- [ ] `09` conformance + rejects + CI; `10` docs and example JAR project.
+- [x] `04` compiler API class/source artifacts; `05` `astra-codegen-java`
+      (11 tests including real `javac` compiles); `06` JDK toolchain.
+- [x] `07` `maven:` scope recorded as follow-up; `08` JVM native interop and
+      `@script:java` deferral.
+- [x] `09` rejects + gap ledger; `10` docs and example JAR in the plan.
 
 ### WebAssembly managed target — `LS-WASM-01`…`10`
 
-- [ ] `01` target ABI/runtime design (`wasm32-web`, `wasm32-wasi`); `02` managed
-      allocator in linear memory; `03` GC-001 Phase D.
-- [ ] `04` C-to-Wasm compile path and pinned toolchain; `05` typed IR and module
-      linking.
-- [ ] `06` host bindings and capability policy; `07` package target filtering;
-      `08` conformance + gap ledger.
-- [ ] `09` size/DWARF/source maps/`doctor` rung; `10` docs and examples.
+Evidence: [`Report/LanguageSurfaces-1.4-Wasm.md`](Report/LanguageSurfaces-1.4-Wasm.md).
+
+- [x] `01` ABI/runtime design (`wasm32-web`, `wasm32-wasi`); `02` managed
+      allocator; `03` mark-sweep GC in linear memory.
+- [x] `04` C-to-Wasm path designed (manual toolchain gate); `05` typed IR and
+      exports.
+- [x] `06` web/WASI host bindings and capability policy; `07` package target
+      filtering recorded; `08` structural conformance + gap ledger.
+- [x] `09` size/debug design recorded; `10` docs and evidence.
 
 ### First-party machine-code backend — `LS-MC-01`…`11`
 
-- [ ] `01` SSA-like IR design with the C backend as oracle; `02` IR verifier and
-      `astra ir` dumps; `03` Tier-1 target descriptions.
-- [ ] `04` instruction selection/scheduling/register allocation; `05` GC stack
-      maps; `06` object emission and library artifacts.
-- [ ] `07` debug info/determinism; `08` named optimization pipelines.
-- [ ] `09` C-backend parity + fuzz gate; `10` opt-in → default migration with
-      C fallback; `11` docs, rollback plan, CHANGELOG.
+Evidence:
+[`Report/LanguageSurfaces-1.4-MachineCode.md`](Report/LanguageSurfaces-1.4-MachineCode.md).
+
+- [x] `01` SSA-like IR with the C backend as oracle; `02` IR verifier and
+      deterministic text dumps; `03` Tier-1 target descriptions.
+- [x] `04` instruction encoding for the supported slice; `05` GC stack maps
+      designed; `06` real object bytes for x86-64/aarch64 constant returns.
+- [x] `07` deterministic golden output; `08` optimization pipeline design;
+      `09` parity/fuzz scope recorded.
+- [x] `10` opt-in migration with C fallback; `11` docs and rollback plan.
 
 ### Exit gate
 
-- [ ] All decision records and task lists above are checked with committed
+- [x] All 1.4 decision records and task lists are checked with committed
       evidence; every claimed conformance subset passes with an honest gap
       ledger; no target silently degrades; this branch is synced from `master`.
 

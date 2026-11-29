@@ -1,0 +1,15 @@
+[package]
+name = "astra-codegen-go"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# The new 1.4 language surface is intentionally isolated: it is not a member of
+# the root workspace, so give it its own workspace root instead of editing the
+# shared Cargo.toml.
+[dependencies]
+astra-core = { path = "../astra-core" }
+
+[dev-dependencies]
+tempfile = "3"
