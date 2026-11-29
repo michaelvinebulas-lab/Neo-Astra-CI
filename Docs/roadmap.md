@@ -136,21 +136,14 @@ new edition gate or an additive release.
 - One release per founding pillar until each has an executable proof. Work is
   tracked in [`Report/Pillars/`](Report/Pillars/README.md), one file per pillar
   with a stable code (`PV-01` … `PV-09`).
-- `PV-01` was proven during `1.2.0`; `PV-02` and `PV-03` are proven in the `1.3.0`
-  cycle. The remaining pillars are taken in code order: `PV-04` memory,
-  `PV-05` concurrency, `PV-06` FFI, `PV-07` NoPM, `PV-08` Nova parity, and
-  `PV-09` explainability.
+- `PV-01` was proven during `1.2.0`; `PV-02`, `PV-03`, and `PV-04` are proven in
+  the `1.3.0` cycle. The remaining pillars are taken in code order: `PV-05`
+  concurrency, `PV-06` FFI, `PV-07` NoPM, `PV-08` Nova parity, and `PV-09`
+  explainability.
 - A pillar is closed only when its proof program passes on every target its
   promise names; gaps go into `Docs/todo.md` under the pillar code.
 
-### 1.4.0 - High-level mode
-
-- A `high` mode that reads like a high-level language: no manual memory,
-  pointers, regions, FFI, or script interop; top-level statements, an implicit
-  entry point, `print`, and implicit tail returns. Strings stay quoted; the
-  profile is selected per project.
-
-### 1.x - More language surfaces
+### 1.4.0 - More language surfaces (next objective after 1.3)
 
 One release per surface, in the order we take them up:
 
@@ -161,7 +154,26 @@ One release per surface, in the order we take them up:
 - A first-party machine-code backend, replacing the current path of generating C
   and calling the platform C compiler.
 
-### V2 - orchestrator rewrite (post-1.x)
+### 1.5.0 - Full language suite
+
+Make Neo Astra comparable to an established language: complete the built-in mode
+matrix (`core`, `app`, `web`, `system`) across targets, make `@requires`/`@tags`
+and least-privileged inference fully enforced and explainable, and finish the
+dependency/package suite — all NoPM adapters, lockfile parity, reproducible
+installs, registries, workspaces, and CLI/playground parity. Add a standard
+library surface (collections, strings/bytes, math, time, errors,
+channels/tasks), a stable API/ABI and package contract story, and the tooling
+that expects them (formatter, explainability, LSP, plugin host, package-aware
+workflows). `high` is deliberately held back for `1.6.0`.
+
+### 1.6.0 - High-level mode
+
+- A `high` mode that reads like a high-level language: no manual memory,
+  pointers, regions, FFI, or script interop; top-level statements, an implicit
+  entry point, `print`, and implicit tail returns. Strings stay quoted; the
+  profile is selected per project.
+
+### V2 - orchestrator rewrite (post-1.6)
 
 - Replace the TypeScript orchestrator with a C++20 implementation. The Rust
   core stays Rust; C is limited to the ABI boundary and leaf libraries.

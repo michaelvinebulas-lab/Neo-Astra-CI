@@ -117,6 +117,8 @@ divergence, so it can run in CI or by hand:
   imports.
 - `node conformance/vision/run-pv03.mjs` — one source under three policy manifests,
   build metadata snapshots, explicit traps/rejections, and an unchanged mode tree.
+- `node conformance/vision/run-pv04.mjs` — managed/manual parity on native, JS/TS
+  `NS8003` rejection, GC-stress output diff, and the `NS6002` boundary.
 
 ## Negative cases
 

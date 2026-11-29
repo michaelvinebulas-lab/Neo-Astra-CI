@@ -28,6 +28,11 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
   manifests in [`pv03/`](../../../conformance/vision/pv03/), driver
   [`run-pv03.mjs`](../../../conformance/vision/run-pv03.mjs), and captured evidence
   [`pv03-report.md`](../../../conformance/vision/pv03-report.md).
+- [`PV-04` — GC + manual memory](../../../conformance/vision/pv04-managed.ns): managed,
+  manual, and boundary sources with manifests in
+  [`pv04/`](../../../conformance/vision/pv04/), driver
+  [`run-pv04.mjs`](../../../conformance/vision/run-pv04.mjs), and captured evidence
+  [`pv04-report.md`](../../../conformance/vision/pv04-report.md).
 
 ## Index
 
@@ -36,7 +41,7 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
 | `PV-01` | One semantic contract | Proven | `1.2.0` |
 | `PV-02` | Modes as capabilities | Proven | `1.3.0` |
 | `PV-03` | Semantic policies | Proven | `1.3.0` |
-| `PV-04` | GC + manual memory | Partial | `1.3.0` |
+| `PV-04` | GC + manual memory | Proven | `1.3.0` |
 | `PV-05` | Structured concurrency | Partial | `1.3.0` |
 | `PV-06` | Polymorphic FFI | Partial | `1.3.0` |
 | `PV-07` | NoPM | Partial | `1.3.0` |

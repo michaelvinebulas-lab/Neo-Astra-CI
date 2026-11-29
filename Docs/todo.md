@@ -386,8 +386,8 @@ here were carried into `1.3.0` with the pillar proofs, not dropped.
 ## 1.3.0 - vision pillars
 
 One release per founding pillar, worked one at a time from
-`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; `PV-02` and
-`PV-03` are proven; the rest are scheduled here.
+`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; `PV-02`, `PV-03`,
+and `PV-04` are proven; the rest are scheduled here.
 
 ### PV-02 — modes as capabilities (proven)
 
@@ -409,10 +409,14 @@ One release per founding pillar, worked one at a time from
 - [x] Evidence: `node conformance/vision/run-pv03.mjs`,
       `conformance/vision/pv03-report.md`, and `cargo test -p astra-compiler-api pv03`.
 
-### PV-04 — GC + manual memory
+### PV-04 - GC + manual memory (proven)
 
-- [ ] Add managed/manual fixtures, JS rejection, GC stress parity, and the
+- [x] Add managed/manual fixtures, JS rejection, GC stress parity, and the
       `NS6002` boundary fixture.
+- [x] Pin the manual syntax to spec §8.4: `Memory.alloc<T>` returns `Ptr<T>`
+      directly here; no postfix `!` is used.
+- [x] Evidence: `node conformance/vision/run-pv04.mjs`,
+      `conformance/vision/pv04-report.md`, and the existing C/checker memory tests.
 
 ### PV-05 — structured concurrency
 
@@ -444,7 +448,42 @@ One release per founding pillar, worked one at a time from
       click-to-cursor diagnostics, URL state, generated-code download, output
       capping, CSP, cross-browser checks, size budget, and privacy note.
 
-## 1.4.0 - high-level mode
+## 1.4.0 - more language surfaces (next objective after 1.3)
+
+One release per surface, in the order taken up:
+
+- [ ] Rust target and interop.
+- [ ] Go target and interop.
+- [ ] Lua target and interop.
+- [ ] Ruby target and interop.
+- [ ] Java target and interop.
+- [ ] WebAssembly as a managed target, including garbage collection in linear
+      memory.
+- [ ] First-party machine-code backend, replacing the generate-C path.
+
+## 1.5.0 - full language suite (modes, tags, dependencies, packages)
+
+Make Neo Astra usable like an established language: the whole mode/capability,
+dependency, and package story is complete and consistent across targets, not just
+a set of isolated features. `high` is intentionally reserved for `1.6.0`.
+
+- [ ] Complete the built-in mode matrix: `core`, `app`, `web`, and `system`
+      work on every target that claims them, with explicit unsupported paths
+      instead of silent degradation.
+- [ ] Make `@requires`, `@tags`, and least-privileged inference fully enforced
+      and explainable (`astra explain`, diagnostics, and build metadata) across
+      modules and packages.
+- [ ] Complete the dependency and package suite: all NoPM adapters, lockfile
+      parity, reproducible installs, registries, workspaces, and CLI/playground
+      parity for dependency workflows.
+- [ ] Establish a standard-library surface: collections, strings/bytes, math,
+      time, errors, and channels/tasks, with conformance on every target.
+- [ ] Stable API/ABI story: versioned compiler boundary, library artifacts,
+      cross-module and cross-package linking, and documented package contracts.
+- [ ] Tooling for the full surface: formatter, explainability, LSP, plugin host,
+      and package-aware project workflows.
+
+## 1.6.0 - high-level mode
 
 - [ ] Write the language section: the new mode, the low-level surface it
       removes, and the conveniences it adds.
@@ -457,19 +496,6 @@ One release per founding pillar, worked one at a time from
 - [ ] Optional return-type inference for these modules.
 - [ ] Conformance: a hello-world that runs on every backend, plus one reject
       case per removed feature.
-
-## 1.x - more language surfaces
-
-One release per surface, in the order taken up:
-
-- [ ] Rust target and interop.
-- [ ] Go target and interop.
-- [ ] Lua target and interop.
-- [ ] Ruby target and interop.
-- [ ] Java target and interop.
-- [ ] WebAssembly as a managed target, including garbage collection in linear
-      memory.
-- [ ] First-party machine-code backend, replacing the generate-C path.
 
 ## Deferred - no version yet
 

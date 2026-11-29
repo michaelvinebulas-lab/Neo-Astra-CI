@@ -1,0 +1,12 @@
+// PV-04 manual baseline. Pinned against spec-v0.1.md §8.4: `Memory.alloc` does
+// not use postfix `!` in this implementation, and the pointer type is scalar.
+module app.manual
+
+pub fn main() {
+    {@memory:manual;
+        let buf = Memory.alloc<i32>(2)
+        buf.write(0, 2)
+        println(buf.read(0))
+        Memory.free(buf)
+    }
+}
