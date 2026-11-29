@@ -1,0 +1,9 @@
+// PV-02 web consumer: the tag adds the web capability; lib.util is unchanged.
+@tags(fetch)
+module app.web
+
+import { classify } from "lib.util"
+
+pub fn main() {
+    println(classify(3))
+}

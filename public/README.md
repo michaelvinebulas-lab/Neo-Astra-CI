@@ -11,19 +11,21 @@ Neo Astra `1.2.0` is out. The table below is the current support contract.
 | Area | Status | Notes |
 | --- | --- | --- |
 | `core` mode | **Stable** | The only mode we call stable. |
-| `app` mode | **Partial** | The parts that exist work, but it isn't complete. |
-| `web` mode | **Preview** | The capability and backend pieces are there, but there's no finished library surface yet. |
-| `system` mode | **Preview** | Same story as web. |
-| `high` mode | **Planned** | Not implemented in 1.1. |
+| `app` mode | **Partial** | Console built-ins (`print`, `println`, `dbg`) require it. The rest of the mode is incomplete. |
+| `web` mode | **Preview** | `@tags(fetch)` requires it. The browser library surface isn't finished. |
+| `system` mode | **Preview** | `@tags(fs)`, `foreign module`, and `@memory:manual` require it. The native library surface isn't finished. |
+| `high` mode | **Planned** | Not implemented in 1.2. |
 | C17 target | **Shipped** | Emits executables, static libraries, and shared libraries. |
 | JavaScript ESM target | **Shipped** | Produces readable ESM output. |
 | TypeScript ESM target | **Shipped** | Produces readable TypeScript output. |
 | Nova runtime | **Shipped** | Covers `run`, `eval`, `watch`, `repl`, and `test` during development. |
 | NoPM | **Shipped** | Package graph, lockfile, store, and source adapters. |
-| Language server (LSP) | **In progress** | Phase 1 is under construction and isn't in the 1.1 package. |
+| Language server (LSP) | **In progress** | Phase 1 is under construction and isn't in the 1.2 package. |
 | Plugin host | **Later** | Not shipped. |
 | Wasm execution backend | **Later** | Not shipped. |
-| Browser playground | **Later** | Not shipped. |
+| Browser playground | **Shipped** | <https://luminousvalentine-cell.github.io/Neo-Astra-Playground/> |
+
+Modes are enforced from annotations and built-ins today. An explicit `@requires` that is narrower than a discovered requirement fails with `NS5001`; a project that needs both `web` and `system` fails with `NS5006`; a scoped block that tries to widen fails with `NS5002`.
 
 The 1.2.0 release archives are built for **Windows x64**, **Linux x64**, and **macOS arm64**. Other platforms may build from source, but they aren't official release targets yet.
 
@@ -113,7 +115,7 @@ If you'd rather not type it all out, a ready-to-run copy lives in [`examples/hel
 - **NoPM package management**, with support for path, Git, npm, Cargo, PyPI, NuGet, OCI, and `sys:` sources.
 - **Standalone, stripped release archives** for the three supported platforms.
 
-Still on the way: the language server, plugin host, Wasm execution, Web Worker code generation, the browser playground, and `high` mode.
+Still on the way: the language server, plugin host, Wasm execution, Web Worker code generation, and `high` mode.
 
 ## Contributing
 

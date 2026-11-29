@@ -104,6 +104,18 @@ Current TypeScript gap: none. `TS-001` removed the `readonly` emission that
 failed `tsc` with `TS2540` on `user.name = "Neo"`; the `struct_mutation` case
 pins struct field writes under `tsc --strict` so the bug cannot return.
 
+## Vision proofs
+
+`conformance/vision/` holds the executable proofs for the founding pillars in
+`Docs/Report/Pillars/`. Each driver writes a report and exits nonzero on a
+divergence, so it can run in CI or by hand:
+
+- `node conformance/vision/run-pv01.mjs` — one semantic contract across JS, TS,
+  native, Nova, and the playground bridge.
+- `node conformance/vision/run-pv02.mjs` — the same core library under `web` and
+  `system`, both reason trees, a rejected widening, and web output with no system
+  imports.
+
 ## Negative cases
 
 Programs that must be rejected live in `conformance/rejects`:

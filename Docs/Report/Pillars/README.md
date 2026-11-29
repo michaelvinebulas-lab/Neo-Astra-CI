@@ -18,13 +18,18 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
   [`pv01-contract.expected`](../../../conformance/vision/pv01-contract.expected), driver
   [`run-pv01.mjs`](../../../conformance/vision/run-pv01.mjs), and captured evidence
   [`pv01-report.md`](../../../conformance/vision/pv01-report.md).
+- [`PV-02` — modes as capabilities](../../../conformance/vision/pv02/): shared
+  [`lib/util.ns`](../../../conformance/vision/pv02/lib/util.ns), web/system consumers,
+  a widening fixture, frozen reason trees, driver
+  [`run-pv02.mjs`](../../../conformance/vision/run-pv02.mjs), and captured evidence
+  [`pv02-report.md`](../../../conformance/vision/pv02-report.md).
 
 ## Index
 
 | Code | Pillar | Status | Release target |
 |---|---|---|---|
 | `PV-01` | One semantic contract | Proven | `1.2.0` |
-| `PV-02` | Modes as capabilities | Partial | `1.3.0` |
+| `PV-02` | Modes as capabilities | Proven | `1.3.0` |
 | `PV-03` | Semantic policies | Unproven | `1.3.0` |
 | `PV-04` | GC + manual memory | Partial | `1.3.0` |
 | `PV-05` | Structured concurrency | Partial | `1.3.0` |

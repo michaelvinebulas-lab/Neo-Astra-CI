@@ -136,9 +136,10 @@ new edition gate or an additive release.
 - One release per founding pillar until each has an executable proof. Work is
   tracked in [`Report/Pillars/`](Report/Pillars/README.md), one file per pillar
   with a stable code (`PV-01` … `PV-09`).
-- `PV-01` was proven during `1.2.0`. `1.3.0` takes up the remaining pillars in
-  code order: modes, semantic policies, memory, concurrency, FFI, NoPM, Nova
-  parity, and explainability.
+- `PV-01` was proven during `1.2.0`; `PV-02` is proven in the `1.3.0` cycle. The
+  remaining pillars are taken in code order: `PV-03` semantic policies,
+  `PV-04` memory, `PV-05` concurrency, `PV-06` FFI, `PV-07` NoPM, `PV-08` Nova
+  parity, and `PV-09` explainability.
 - A pillar is closed only when its proof program passes on every target its
   promise names; gaps go into `Docs/todo.md` under the pillar code.
 

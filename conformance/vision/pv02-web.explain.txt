@@ -1,0 +1,3 @@
+Resolved mode: web (inferred)
+  - web via capability tag 'fetch' (span) [fetch]
+  - app via console built-in 'println' (span) [console]

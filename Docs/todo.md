@@ -362,10 +362,14 @@ One release per founding pillar, worked one at a time from
 `Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; the rest are
 scheduled here.
 
-### PV-02 — modes as capabilities
+### PV-02 — modes as capabilities (proven)
 
-- [ ] Add the core library, web consumer, system consumer, and widening fixture.
-- [ ] Snapshot `astra explain` reason trees and verify a silent widening fails.
+- [x] Add the core library, web consumer, system consumer, and widening fixture.
+- [x] Snapshot `astra explain` reason trees and verify a silent widening fails.
+- [x] Reconcile the public mode matrix with the checker: `app` console built-ins,
+      `web` `fetch`, `system` `fs`/foreign/manual memory, `NS5001`/`NS5002`/`NS5006`.
+- [x] Evidence: `node conformance/vision/run-pv02.mjs`, `conformance/vision/pv02-report.md`,
+      and `cargo test -p astra-compiler-api pv02`.
 
 ### PV-03 — semantic policies
 

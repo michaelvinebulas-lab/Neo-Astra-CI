@@ -1805,6 +1805,54 @@ mod tests {
     }
 
     #[test]
+    fn pv02_same_library_resolves_under_web_and_system() {
+        let library = "module lib.util\npub fn classify(n: i32) -> str {\n    if n > 0 { return \"positive\" }\n    return \"other\"\n}\n";
+        let web = "@tags(fetch)\nmodule app.web\nimport { classify } from \"lib.util\"\npub fn main() { println(classify(3)) }\n";
+        let system = "@tags(fs)\nmodule app.system\nimport { classify } from \"lib.util\"\npub fn main() { println(classify(-1)) }\n";
+        for (main, mode) in [(web, "web"), (system, "system")] {
+            let request = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "check_project",
+                "params": {
+                    "apiVersion": "1.0",
+                    "sources": [
+                        { "key": "lib.util", "path": "lib/util.ns", "text": library },
+                        { "key": "main", "path": "src/main.ns", "text": main }
+                    ],
+                    "target": "js"
+                }
+            });
+            let output = process_json(&request.to_string());
+            assert!(output.contains(r#""ok":true"#), "{mode}: {output}");
+            assert!(
+                output.contains(&format!(r#""requiredMode":"{mode}""#)),
+                "{mode}: {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn pv02_rejects_silent_widening_from_core_to_system() {
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "check_project",
+            "params": {
+                "apiVersion": "1.0",
+                "sources": [
+                    { "key": "lib.system", "path": "lib/system.ns", "text": "module lib.system\n@tags(fs)\npub fn read() -> i32 { return 1 }\n" },
+                    { "key": "main", "path": "src/main.ns", "text": "@requires(core)\nmodule app.widen\nimport { read } from \"lib.system\"\npub fn main() { read() }\n" }
+                ],
+                "target": "js"
+            }
+        });
+        let output = process_json(&request.to_string());
+        assert!(output.contains(r#""ok":false"#), "{output}");
+        assert!(output.contains("NS5001"), "{output}");
+    }
+
+    #[test]
     fn check_project_rejects_an_explicit_mode_that_is_too_narrow() {
         // When the caller pins --mode core but a module requires web via a
         // capability tag, the project must fail with NS5003 (capability

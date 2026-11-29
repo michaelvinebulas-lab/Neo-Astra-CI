@@ -1,0 +1,9 @@
+// PV-02 widening case: a core module may not silently absorb system work.
+@requires(core)
+module app.widen
+
+import { read } from "lib.system"
+
+pub fn main() {
+    read()
+}
