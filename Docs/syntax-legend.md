@@ -1,13 +1,19 @@
 # Neo Astra Syntax Legend
 
-**Status:** Quick reference for the v0.1 language  
-**Normative source:** [`spec-v0.1.md`](./spec-v0.1.md)  
-**Rule:** If this legend and the specification disagree, the specification wins.
+**Status:** Quick reference for edition `0.1` and edition `0.2` (1.1.2)  
+**Normative sources:** [`spec-v0.1.md`](./spec-v0.1.md) for edition `0.1`;
+[`spec-v0.2.md`](./spec-v0.2.md) for edition `0.2`  
+**Rule:** If this legend and a specification disagree, that specification wins for its edition.
 
-**v0.2 edition:** The frozen cleanup contract is
-[`spec-v0.2.md`](./spec-v0.2.md). This legend documents the v0.1 contract;
-edition `0.2` uses `fail`, postfix `?`, `::<...>`, and
-`@mode(name) { ... }` / `@memory(name) { ... }`.
+**Edition `0.2` at a glance:** the v0.2 cleanup uses `fail`, postfix `?`,
+turbofish `::<...>`, and canonical `@mode(name) { ... }` /
+`@memory(name) { ... }` blocks. The 1.1.2 additive features are edition-gated:
+`if let` / `while let`, ranges and index slicing, bitwise integer operators,
+`char` and scalar literals, immediate lambdas (`fn(x) => expr`), and the
+complete integer/float suffix table. Deprecated v0.1 spellings are still
+accepted unless `astra check --canonical-syntax` or `astra fmt --canonical`
+is active. Where a row below says “edition `0.2`”, the spelling is invalid in
+edition `0.1`.
 
 This is a plain-language map of every syntax family and operator in Neo Astra. It is meant for reading code, writing examples, and explaining diagnostics.
 
@@ -19,7 +25,7 @@ This is a plain-language map of every syntax family and operator in Neo Astra. I
 |---|---|
 | `.ns` | Neo Astra source file |
 | `// text` | Line comment; the only valid comment form in `.ns` |
-| `/// text` | Documentation-style line comment; still a normal `//` comment |
+| `/// text` | Documentation-style line comment; still a normal `//` comment (deprecated special meaning under edition `0.2`) |
 | `/* ... */` | **Invalid** in `.ns`; use `//` |
 | `# ...` | **Invalid** in `.ns`; valid only in `core.toml` |
 | `-- ...` | **Invalid** in `.ns`; there is no decrement operator |
@@ -80,10 +86,18 @@ Examples: `main`, `user_id`, `_temp`, `café`, `τ`.
 | `true` / `false` | Boolean literals |
 | `panic` | Reports a programmer bug; type `Never` |
 | `abort` | Terminates immediately without unwinding; type `Never` |
+| `fail` | Constructs a recoverable failure (edition `0.2`; replaces `!Error(...)`) |
+| `char` | Unicode scalar type (edition `0.2`) |
 
-### 2.3 Keyword aliases
+`fail` is a reserved keyword only in edition `0.2`; under edition `0.1` it is an ordinary identifier. `default` and `from` are contextual in import/export positions.
 
-Both spellings are accepted. The formatter emits the canonical form.
+### 2.3 Keyword aliases (compatibility only)
+
+Both spellings are accepted under both editions, but the long forms are
+**deprecated under edition `0.2`** and are omitted from canonical docs and
+examples. `astra check --canonical-syntax` reports them; `astra fmt --canonical`
+is check-only, and `astra migrate` rewrites them. The formatter emits the
+canonical form.
 
 | Canonical | Alias | Meaning |
 |---|---|---|
@@ -105,12 +119,19 @@ Both spellings are accepted. The formatter emits the canonical form.
 |---|---|
 | `0`, `42`, `1_000_000` | Decimal integer; no implicit type, defaults to `i32` if unconstrained |
 | `0xFF`, `0b1010` | Hexadecimal or binary integer |
-| `0xFFu8` | Integer with a byte suffix; a byte value |
+| `0xFFu8`, `42i64` | Suffixed integer literal; full suffix table under edition `0.2` |
 | `1.0`, `1e9`, `1.5e-3` | Floating-point value; defaults to `f64` |
+| `1.5f32`, `1e9u64` | Suffixed float/integer literal (edition `0.2`) |
 | `true`, `false` | Boolean |
+| `'a'`, `'\n'`, `'\u{1F600}'` | Unicode scalar literal of type `char` (edition `0.2`) |
 | `"hello"` | Immutable UTF-8 string |
 | `b"hello"` | Byte literal; produces `bytes` |
 | `()` | Unit value/type |
+
+Edition `0.2` has a complete suffix table: `i8`, `i16`, `i32`, `i64`, `isize`,
+`u8`, `u16`, `u32`, `u64`, `usize`, `f32`, and `f64` on decimal, hex, binary,
+and exponent literals. Edition `0.1` accepts the older, smaller set of suffixed
+forms such as `0xFFu8`.
 
 String escapes:
 
@@ -141,7 +162,7 @@ There is no `null` or `undefined` in the source language. Use `Option<T>`.
 | `*` | Multiply | Multiplication | `a * b` |
 | `*%` | Wrapping multiply | Multiplication that wraps | `x *% 2` |
 | `/` | Divide | Division | `a / b` |
-| `/%` | Wrapping divide | Division that wraps | `x /% 2` |
+| `/%` | Wrapping divide | Division that wraps; deprecated under edition `0.2` | `x /% 2` |
 | `%` | Remainder | Remainder/modulo | `a % b` |
 | `==` | Equal | Value equality | `a == b` |
 | `!=` | Not equal | Value inequality | `a != b` |
@@ -159,12 +180,17 @@ There is no `null` or `undefined` in the source language. Use `Option<T>`.
 | `:` | Colon | Type annotation, map entry, field, or scope annotation | `x: i32`, `"a": 1`, `@mode:core` |
 | `;` | Soft separator | Separates same-line statements/items; required after a scope annotation | `let x = 1; let y = 2`, `{@mode:core; ... }` |
 | `->` | Return arrow | Return type or function type result | `fn f() -> i32` |
-| `=>` | Match arrow | Separates a pattern from its arm result | `Some(x) => x` |
+| `=>` | Match/lambda arrow | Separates a match arm result, or a lambda body (edition `0.2`) | `Some(x) => x`, `fn(x) => x + 1` |
 | `()` | Parentheses | Call, grouping, unit, or tuple type/value | `f()`, `(a + b)`, `()`, `(A, B)` |
 | `[]` | Brackets | Array/slice type, array literal, or index | `[i32]`, `[1, 2]`, `xs[0]` |
 | `{}` | Braces | Block, struct initializer, map literal, or map type | `{ ... }`, `User { ... }`, `{"a": 1}`, `{K: V}` |
 | `@` | At sign | Attribute or scope annotation | `@requires(system)`, `{@mode:core;}` |
-| `\|` | Pipe | Error-set union only; not bitwise or | `-> T ! A \| B` |
+| `\|` | Pipe | Error-set union in edition `0.1`; bitwise or in expressions in edition `0.2` | `-> T ! A \| B`, `a \| b` |
+| `&` | Bit and | Bitwise and (edition `0.2`; `&&` is logical and) | `a & b` |
+| `^` | Bit xor | Bitwise exclusive or (edition `0.2`) | `a ^ b` |
+| `<<` / `>>` | Shift | Left/right bit shift (edition `0.2`); written as adjacent `<` / `>` tokens | `x << 2`, `x >> 1` |
+| `..` / `..=` | Range | Half-open / inclusive range in `for` loops and index slicing (edition `0.2`) | `0..10`, `xs[1..3]` |
+| `::<...>` | Turbofish | Explicit type arguments in expression position (edition `0.2`) | `value.method::<T>()` |
 | `_` | Underscore | Wildcard pattern or ignored value | `_ => ...`, `let _ = x` |
 
 ### 4.2 Operator precedence
@@ -173,27 +199,32 @@ From highest to lowest:
 
 | Level | Operators/forms |
 |---|---|
-| 1 | Postfix call `()`, index `[]`, field access `.`, error propagation `!` |
+| 1 | Postfix call `()`, index `[]`, field access `.`, error propagation `!` (`?` in edition `0.2`) |
 | 2 | Unary `-`, `not` |
 | 3 | `*`, `/`, `%`, `*%`, `/%` |
 | 4 | `+`, `-`, `+%`, `-%` |
-| 5 | `<`, `<=`, `>`, `>=` |
-| 6 | `==`, `!=` |
-| 7 | `&&` |
-| 8 | `\|\|` |
-| 9 | Assignment `=` |
+| 5 | `<<`, `>>` (edition `0.2`) |
+| 6 | `&` (edition `0.2`) |
+| 7 | `^` (edition `0.2`) |
+| 8 | `\|` as bitwise or (edition `0.2`) |
+| 9 | `<`, `<=`, `>`, `>=` |
+| 10 | `==`, `!=` |
+| 11 | `&&` |
+| 12 | `\|\|` |
+| 13 | Assignment `=` |
 
-`&&` and `||` short-circuit.
+`&&` and `||` short-circuit. Bitwise levels apply only in edition `0.2`; in
+edition `0.1`, `|` is parsed only inside an error set.
 
 ### 4.3 Special symbol notes
 
 - **`!` has three roles.** It introduces an error effect in a return type (`-> i32 ! E`), constructs a failure (`!E("bad")`), or propagates one (`call()!`). Boolean negation is `not`.
-- **`|` is not bitwise or.** It only joins error types in an error set. `||` is logical or.
-- **`&` alone is invalid.** Use `&&` for logical and. There is no bitwise operator in v0.1.
+- **`|` depends on the edition.** In edition `0.1` it only joins error types; in edition `0.2` it is bitwise or in expression position and still joins error types in an error set. `||` is logical or.
+- **`&` alone is edition-`0.2` bitwise and.** In edition `0.1` it is invalid; use `&&` for logical and.
 - **`->` and `=>` are different.** `->` describes a result type; `=>` separates a match arm.
 - **`=` and `==` are different.** `=` assigns; `==` compares.
 - **`;` is a soft separator.** It joins related statements/items on one line. Newline is the normal boundary. A trailing `;` is allowed but unnecessary.
-- **`;` is required after a scope annotation.** `{@mode:core; ... }` and `{@memory:manual; ... }` need it because the annotation is a block header.
+- **`;` is required after an edition-`0.1` scope annotation.** `{@mode:core; ... }` and `{@memory:manual; ... }` need it because the annotation is a block header; edition `0.2` uses `@mode(core) { ... }` with no semicolon.
 - **`;` is not a comma.** Do not use it between parameters, arguments, fields, variants, map entries, or match arms.
 - **`+%`, `-%`, `*%`, `/%` are explicit wrapping operations.** They override the project integer policy for that operation.
 - **`<` and `>` are context-sensitive.** They are comparison operators in expressions and type-argument delimiters in types.
@@ -202,7 +233,9 @@ From highest to lowest:
 - **`||` after `spawn` is the task block marker**, not a boolean expression.
 - **`#`, `/* */`, and `--` are invalid comment forms.** Do not use them in `.ns`.
 - **`++` and `--` are not operators.** There is no increment or decrement.
-- **No bitwise operators.** Do not expect `&`, `|`, `^`, `<<`, or `>>` to work as bitwise operations.
+- **Bitwise operators are edition-`0.2` only.** `&`, `|`, `^`, `<<`, and `>>` are rejected in edition `0.1`.
+- **`..` is a range, not a decimal point.** `1.0` is a float; `0..10` is a range.
+- **`::<...>` is edition-`0.2` turbofish.** Plain `<...>` is comparison in expression position.
 
 ---
 
@@ -329,7 +362,17 @@ struct Box<T> {
 }
 ```
 
-`<T>` introduces a generic parameter. Generic arguments may be inferred when unambiguous. v0.1 has no traits, typeclasses, or higher-kinded types.
+`<T>` introduces a generic parameter. Generic arguments may be inferred when unambiguous. In edition `0.2`, expression-position type arguments use turbofish (`value.method::<T>()`), and a generic struct initializer can infer its arguments from field values (`Box { value: 1 }`). There are no traits, typeclasses, or higher-kinded types.
+
+### 6.4 Immediate lambdas (edition `0.2`)
+
+```ns
+let result = (fn(x: i32) => x * 2)(21)
+```
+
+`fn(params) => expr` is an **immediate** lambda: it must be invoked where it is
+written (`NS2001` otherwise). Parameters may be inferred or annotated and are
+captured lexically. It is edition-`0.2` only and lowers to a scoped block.
 
 ---
 
@@ -342,6 +385,7 @@ struct Box<T> {
 | `usize`, `isize` | Pointer-sized integer |
 | `f32`, `f64` | IEEE floating point |
 | `bool` | Boolean |
+| `char` | Unicode scalar value (edition `0.2`) |
 | `str` | Immutable UTF-8 text |
 | `bytes` | Mutable byte buffer |
 | `()` | Unit |
@@ -415,11 +459,20 @@ for item in items {
 | `else { ... }` | Alternative branch |
 | `while condition { ... }` | Loop while true |
 | `for name in collection { ... }` | Iterate over a collection |
+| `for i in start..end { ... }` | Iterate over a half-open integer range (edition `0.2`) |
+| `start..=end` | Inclusive range (edition `0.2`) |
+| `if let pattern = expr { ... }` | Match a single pattern; desugars to `match` (edition `0.2`) |
+| `while let pattern = expr { ... }` | Loop while a pattern matches; desugars to `while` + `match` (edition `0.2`) |
 | `break` | Exit the nearest loop |
 | `continue` | Skip to the next loop iteration |
 | `defer statement` | Run at scope exit, in reverse order |
 | `return expr` | Return from the function |
 | `return` | Return `()` |
+
+Index-position ranges are slicing sugar in edition `0.2`:
+`target[start..end]` lowers to `target.slice(start, end)`; `str.slice` is
+fallible (`SliceError`) while arrays and slices have an infallible
+`slice(start, end)` method.
 
 No parentheses are required around `if` or `while` conditions. There is no implicit truthiness.
 
@@ -471,7 +524,9 @@ Patterns:
 | `(a, b)` | Tuple value |
 | `if ... { ... } else { ... }` | Expression form of conditional |
 | `match ... { ... }` | Expression form of match |
-| `spawn \|\| { ... }` | Start a scoped task |
+| `fn(x) => expr` | Immediate lambda (edition `0.2`) |
+| `target[start..end]` | Range slice sugar (edition `0.2`) |
+| `spawn \|\| { ... }` | Start a scoped task; deprecated under edition `0.2` |
 | `panic("message")` | Programmer-bug failure |
 | `abort("message")` | Immediate termination |
 
@@ -494,8 +549,10 @@ fn parse_age(input: str) -> i32 ! InvalidAge | ParseIntError {
 |---|---|
 | `-> T ! E` | Function can fail with error set `E` |
 | `A \| B` | Error-set union |
-| `!Error(args)` | Construct a failure value |
-| `expr!` | Propagate a failure from the current function |
+| `!Error(args)` | Construct a failure value (edition `0.1`) |
+| `fail Error(args)` / `fail Error { ... }` | Construct a failure value (edition `0.2`) |
+| `expr!` | Propagate a failure from the current function (edition `0.1`) |
+| `expr?` | Propagate a failure from the current function (edition `0.2`) |
 | `panic("...")` | Programmer bug; terminates the current task |
 | `abort("...")` | Immediate termination without unwinding |
 
@@ -507,31 +564,37 @@ A fallible call without `!` is a compile-time error unless handled. Handle with 
 
 GC is the default.
 
+Edition `0.2` (canonical):
+
 ```ns
-{@mode:system;
-    {@memory:manual;
-        let buffer = Memory.alloc<u8>(1024)!
+@mode(system) {
+    @memory(manual) {
+        let buffer = Memory.alloc::<u8>(1024)
         defer Memory.free(buffer)
     }
 }
 ```
 
+Edition `0.1` writes the same blocks as `{@mode:system; ... }` and
+`{@memory:manual; ... }` with a required header semicolon, and calls
+`Memory.alloc<u8>(1024)` without turbofish.
+
 | Syntax | Meaning |
 |---|---|
-| `{@memory:auto; ... }` | Use the GC-managed policy for this block |
-| `{@memory:manual; ... }` | Use manual memory for this block |
+| `@memory(auto) { ... }` / `{@memory:auto; ... }` | GC-managed policy for this block |
+| `@memory(manual) { ... }` / `{@memory:manual; ... }` | Manual memory for this block; requires system mode |
 | `Ptr<T>` | Manual pointer; native/Wasm only |
-| `MutSlice<T>` | Mutable slice view |
-| `Memory.alloc<T>(count)!` | Allocate `count` elements; fallible |
+| `MutSlice<T>` | Mutable slice view; surface not yet defined |
+| `Memory.alloc<T>(count)` / `Memory.alloc::<T>(count)` | Allocate `count` elements; infallible (OOM panics) |
 | `Memory.free(ptr)` | Free a manual allocation |
-| `ptr.read(i)` | Read through a manual pointer |
-| `ptr.write(i, value)` | Write through a manual pointer |
+| `ptr.read(i)` / `ptr.write(i, value)` | Unchecked access through a manual pointer |
+| `Region.new(bytes)` / `region.alloc<T>(n)` / `region.free()` | Fixed-block bump arena (system mode) |
 | `defer Memory.free(ptr)` | Free at scope exit |
 
 Precedence:
 
 ```text
-block {@memory:...;}
+block @memory(...) { ... } / {@memory:...; ... }
   > file wrapper
   > manifest memory.files
   > manifest memory.default
@@ -552,6 +615,10 @@ JS builds reject manual-memory files. Manual pointers are not GC references and 
 | `web` | Browser, DOM, fetch, workers |
 | `system` | Filesystem, networking, raw memory, FFI |
 
+`high` is a planned application profile (app capabilities plus sugar and a
+low-level ban list); it is not shipped in 1.1.2. `web` and `system` are
+incomparable: a project that needs both is `NS5006`.
+
 ### 11.2 Attributes
 
 | Syntax | Meaning |
@@ -559,9 +626,24 @@ JS builds reject manual-memory files. Manual pointers are not GC references and 
 | `@requires(system)` | Declares the minimum mode for an item/module |
 | `@tags(fs, ffi)` | Declares capability tags |
 | `@mode(system)` | Item-level mode attribute |
-| `@memory(...)` | Reserved and invalid as an item attribute in v0.1; use a block wrapper |
+| `@export_as("symbol", T = type)` | Author-named generic instantiation for the C ABI |
+| `@memory(...)` | Invalid as an item attribute; use a scope block |
 
 ### 11.3 Scoped blocks
+
+Edition `0.2` (canonical, no header semicolon):
+
+```ns
+@mode(core) {
+    fn portable() { ... }
+}
+
+@memory(manual) {
+    // manual-memory statements
+}
+```
+
+Edition `0.1` (deprecated under `0.2`, header semicolon required):
 
 ```ns
 {@mode:core;
@@ -575,8 +657,10 @@ JS builds reject manual-memory files. Manual pointers are not GC references and 
 
 | Syntax | Meaning |
 |---|---|
-| `{@mode:mode; ... }` | Scoped mode block; the header semicolon is required; inner statements may use optional `;` |
-| `{@memory:policy; ... }` | Scoped memory block; the header semicolon is required; inner statements may use optional `;` |
+| `@mode(mode) { ... }` | Scoped mode block (edition `0.2`) |
+| `@memory(policy) { ... }` | Scoped memory block (edition `0.2`) |
+| `{@mode:mode; ... }` | Scoped mode block (edition `0.1`, deprecated in `0.2`) |
+| `{@memory:policy; ... }` | Scoped memory block (edition `0.1`, deprecated in `0.2`) |
 
 A nested block may narrow capabilities. Widening requires an explicit requirement or boundary. Capability requirements are viral.
 
@@ -608,7 +692,7 @@ fn main() {
 | Syntax | Meaning |
 |---|---|
 | `spawn \|\| { ... }` | Start a task owned by the current scope |
-| `Channel.create<T>()` | Create a channel |
+| `Channel.create<T>()` / `Channel.create::<T>()` | Create a channel (turbofish in edition `0.2`) |
 | `channel.send(value)!` | Send; fallible |
 | `channel.receive()!` | Receive; fallible |
 | `channel.close()` | Close explicitly |
@@ -649,14 +733,18 @@ Inline `@script:js`, `@script:ts`, `@script:c`, and `@script:cpp` blocks are imp
 |---|---|
 | `=` | Assignment, not equality |
 | `==` | Equality |
-| `!` | Error/propagation marker, not boolean not |
+| `!` | Error/propagation marker in edition `0.1`, not boolean not |
+| `?` | Error propagation in edition `0.2` |
 | `not` | Boolean negation |
 | `!=` | Not equal, not “not” plus assignment |
-| `\|` | Error-set union only |
+| `\|` | Error-set union in `0.1`; bitwise or in expressions in `0.2` |
 | `\|\|` | Logical or; also the task block marker after `spawn` |
-| `&` | Invalid alone; use `&&` |
-| `->` | Return/function result |
-| `=>` | Match arm separator |
+| `&` | Invalid alone in `0.1`; bitwise and in `0.2` |
+| `->` | Return/function result; also lambda result when written `=>` |
+| `=>` | Match arm separator, and lambda body separator in `0.2` |
+| `..` / `..=` | Range, not a decimal point or member dot |
+| `::<...>` | Turbofish type arguments in `0.2`; not a path separator |
+| `'a'` | `char` scalar literal in `0.2`; `"a"` is a `str` |
 | `;` | Soft same-line separator; required after a scope annotation; not a comma |
 | newline | Normal statement/item boundary |
 | `;` at line end | Allowed but unnecessary |
@@ -721,7 +809,9 @@ export default parse_age
 
 ## 16. Normative references
 
-- [`spec-v0.1.md`](./spec-v0.1.md) — language contract
+- [`spec-v0.1.md`](./spec-v0.1.md) — edition `0.1` language contract
+- [`spec-v0.2.md`](./spec-v0.2.md) — edition `0.2` language contract
+- [`Report/Syntax-v0.2.md`](./Report/Syntax-v0.2.md) and the `Report/Phase7-*.md` design notes — edition `0.2` cleanup and 1.1.2 feature decisions
 - [`archive/architecture.md`](./archive/architecture.md) — decisions D1–D25
 - [`archive/Design/V1/01-language-design.md`](./archive/Design/V1/01-language-design.md) — V1 language surface
 - [`Agent/project-context-glossary.md`](./Agent/project-context-glossary.md) — terminology

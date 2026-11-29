@@ -392,8 +392,10 @@ Compatibility is selected per project with `edition = "0.2"` in `core.toml`:
 - `edition = "0.2"` selects the cleaned syntax and its diagnostics.
 - The compiler accepts both editions; `astra migrate` rewrites v0.1 source to
   v0.2.
-- The cleanup release is `1.1.0`; browser playground follows as `1.2.0` and
-  high-level mode as `1.3.0`.
+- The cleanup shipped as `1.1.1` (the `1.1.0` tag failed); browser playground
+  followed as `1.2.0`. The current roadmap runs the pillar proofs in `1.3.0`,
+  more language surfaces in `1.4.0`, the full language suite in `1.5.0`, and
+  high-level mode in `1.6.0`.
 
 Do not tag or publish v0.2 until the edition field, parser diagnostics, and
 migration path are implemented and green.

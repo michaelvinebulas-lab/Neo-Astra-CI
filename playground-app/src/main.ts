@@ -14,7 +14,10 @@ import { generateLockfile } from "./lockfile.js";
 import { PlaygroundCompiler } from "./compiler-client.js";
 import { compileProject, type CompiledProject } from "./codegen.js";
 import { runProject } from "./runner.js";
-import { highlightSource, lineNumbers } from "./editor.js";
+import { byteOffsetToPosition, highlightSource, lineNumbers } from "./editor.js";
+import { SAMPLES } from "./samples.js";
+import { decodeSharedState, encodeSharedState } from "./url-state.js";
+import { summarizeSoak } from "./soak.js";
 import { resolvePackages } from "./nopm-browser.js";
 import {
   COMPILER_API_VERSION,
@@ -60,6 +63,27 @@ let compilerIssues: readonly DisplayIssue[] = [];
 let packageIssues: readonly DisplayIssue[] = [];
 let compiled: CompiledProject | undefined;
 
+function writeUrlState(): void {
+  const state = {
+    files: project.getFiles(),
+    overrides,
+    ...(project.activePath === "" ? {} : { active: project.activePath }),
+  };
+  const fragment = encodeSharedState(state);
+  history.replaceState(null, "", `${location.pathname}${location.search}${fragment}`);
+}
+
+function applySharedState(): void {
+  const shared = decodeSharedState(location.hash);
+  if (shared === undefined) return;
+  project.load(shared.files);
+  overrides = { ...DEFAULT_OVERRIDES, ...shared.overrides };
+  if (shared.active !== undefined && project.paths.includes(shared.active)) {
+    project.select(shared.active);
+  }
+  writeUrlState();
+}
+
 function setStatus(message: string, isError = false): void {
   shell.status.textContent = message;
   shell.status.classList.toggle("error", isError);
@@ -85,28 +109,56 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function asDiagnostics(value: unknown): readonly StructuredDiagnostic[] {
+type UiDiagnostic = StructuredDiagnostic & { readonly file?: string };
+
+function asDiagnostics(value: unknown): readonly UiDiagnostic[] {
   if (!isRecord(value)) return [];
   const direct = value["diagnostics"];
-  if (Array.isArray(direct)) return direct as readonly StructuredDiagnostic[];
+  if (Array.isArray(direct)) return direct as readonly UiDiagnostic[];
   const modules = value["modules"];
   if (!Array.isArray(modules)) return [];
-  return modules.flatMap((module) =>
-    isRecord(module) && Array.isArray(module["diagnostics"])
-      ? (module["diagnostics"] as readonly StructuredDiagnostic[])
-      : [],
-  );
+  return modules.flatMap((module) => {
+    if (!isRecord(module) || !Array.isArray(module["diagnostics"])) return [];
+    const file = typeof module["key"] === "string" ? (module["key"] as string) : undefined;
+    return (module["diagnostics"] as readonly StructuredDiagnostic[]).map((diagnostic) => ({
+      ...diagnostic,
+      ...(file === undefined ? {} : { file }),
+    }));
+  });
 }
 
-function setCompilerDiagnostics(diagnostics: readonly StructuredDiagnostic[]): void {
-  compilerIssues = diagnostics.map((diagnostic) => ({
-    code: diagnostic.code,
-    message:
+function jumpToSource(path: string, index: number): void {
+  if (project.read(path) === undefined) project.select(path);
+  shell.editor.focus();
+  shell.editor.setSelectionRange(index, index);
+  shell.editor.scrollTop = (shell.editor.value.slice(0, index).split("\n").length - 1) * 18;
+  shell.highlight.scrollTop = shell.editor.scrollTop;
+  shell.gutter.scrollTop = shell.editor.scrollTop;
+}
+
+function setCompilerDiagnostics(diagnostics: readonly UiDiagnostic[]): void {
+  compilerIssues = diagnostics.map((diagnostic) => {
+    const path = diagnostic.file ?? diagnostic.related?.[0]?.file ?? project.activePath;
+    const text = project.read(path) ?? "";
+    const position =
       diagnostic.span === null
-        ? diagnostic.message
-        : `${diagnostic.span.start}-${diagnostic.span.end}: ${diagnostic.message}`,
-    hint: diagnostic.hint,
-  }));
+        ? undefined
+        : byteOffsetToPosition(text, diagnostic.span.start);
+    return {
+      code: diagnostic.code,
+      message: diagnostic.message,
+      hint: diagnostic.hint,
+      ...(path === "" ? {} : { file: path }),
+      ...(position === undefined
+        ? {}
+        : {
+            line: position.line,
+            column: position.column,
+            index: position.index,
+            onJump: (issue: DisplayIssue) => jumpToSource(path, issue.index ?? 0),
+          }),
+    };
+  });
   renderIssues(shell.compilerDiagnostics, compilerIssues, "No compiler diagnostics.");
 }
 
@@ -259,7 +311,26 @@ shell.guide.append(
   element("p", undefined, "4. Add expected stdout, then Run again to get pass/fail."),
   element("p", undefined, "Advanced tools are under 'More tools' below the editor."),
   button("Self-test compiler core", () => void selfTest()),
+  element(
+    "p",
+    undefined,
+    "Privacy: compilation and execution are local to this browser. Source is not uploaded; " +
+      "only an explicit Resolve packages action may contact a package registry.",
+  ),
+  element("h3", undefined, "Offline sample gallery"),
 );
+
+const gallery = element("div", "sample-gallery");
+for (const sample of SAMPLES) {
+  gallery.append(
+    button(sample.name, () => {
+      project.load(sample.files);
+      overrides = { ...overrides, edition: "0.2" };
+      setStatus(`Loaded sample: ${sample.name}.`);
+    }, sample.description),
+  );
+}
+shell.guide.append(gallery);
 
 async function selfTest(): Promise<void> {
   setStatus("Testing compiler core...");
@@ -430,11 +501,79 @@ async function runCurrent(): Promise<void> {
   }
   setStatus("Running...");
   try {
-    const result = await runProject(compiled.files, shell.expected.value);
+    const result = await runProject(compiled.files, shell.expected.value, 10000, 20000);
     const verdict = result.passed === undefined ? "not checked" : result.passed ? "pass" : "fail";
-    shell.output.textContent = `stdout:\n${result.output}\n\nexpected: ${verdict}`;
+    shell.output.textContent = `${result.transcript}\n\nexpected: ${verdict}`;
     showTab("output");
     setStatus(`Run complete (${verdict}).`);
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : String(error), true);
+  }
+}
+
+function generatedText(): string {
+  if (compiled === undefined) return "";
+  return compiled.files.map((file) => `// ${file.path}\n${file.code}`).join("\n\n");
+}
+
+function downloadGenerated(): void {
+  const text = generatedText();
+  if (text === "") {
+    setStatus("Compile the project before downloading generated code.", true);
+    return;
+  }
+  const blob = new Blob([text], { type: "text/javascript" });
+  const url = URL.createObjectURL(blob);
+  const link = element("a");
+  link.href = url;
+  link.download = "playground-generated.js";
+  link.click();
+  URL.revokeObjectURL(url);
+  setStatus("Downloaded generated code.");
+}
+
+async function copyGenerated(): Promise<void> {
+  const text = generatedText();
+  if (text === "") {
+    setStatus("Compile the project before copying generated code.", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus("Copied generated code to the clipboard.");
+  } catch {
+    setStatus("Clipboard unavailable; use Download instead.", true);
+  }
+}
+
+async function runSoak(): Promise<void> {
+  setStatus("Soak test: 1,000 compiler checks...");
+  const samples = [];
+  try {
+    const request = {
+      ...withOptionalFields(effective()),
+      sources: sourceUnits(),
+    };
+    for (let iteration = 1; iteration <= 1000; iteration++) {
+      const started = performance.now();
+      await compiler.request("check_project", request);
+      const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+      samples.push({
+        iteration,
+        usedBytes: memory?.usedJSHeapSize ?? null,
+        durationMs: performance.now() - started,
+      });
+      if (iteration % 50 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    const summary = summarizeSoak(samples);
+    shell.output.textContent = JSON.stringify(summary, null, 2);
+    showTab("output");
+    setStatus(
+      summary.stable
+        ? `Soak stable across ${String(summary.iterations)} compiles.`
+        : `Soak reported ${String(summary.failures)} failure(s).`,
+      !summary.stable,
+    );
   } catch (error) {
     setStatus(error instanceof Error ? error.message : String(error), true);
   }
@@ -454,6 +593,8 @@ shell.primaryActions.append(
   }, "Validate the whole project"),
   button("Compile", () => void compileCurrent(), "Generate JS or TS for the selected target"),
   button("Run", () => void runCurrent(), "Run generated JS in the sandbox"),
+  button("Copy JS", () => void copyGenerated(), "Copy generated code to the clipboard"),
+  button("Download JS", () => downloadGenerated(), "Download generated code as a file"),
 );
 
 shell.advancedActions.append(
@@ -519,6 +660,7 @@ shell.advancedActions.append(
       },
     );
   }),
+  button("Soak (1,000 checks)", () => void runSoak(), "Check heap stability across 1,000 compiles"),
 );
 
 // ── Editor and rendering ─────────────────────────────────────────────────────
@@ -582,8 +724,10 @@ function render(): void {
   renderIssues(shell.compilerDiagnostics, compilerIssues, "No compiler diagnostics.");
   renderIssues(shell.packageIssues, packageIssues, "No package issues.");
   saveProject(project.getFiles());
+  writeUrlState();
 }
 
+applySharedState();
 render();
 showTab(activeTab);
 setStatus(`Playground ready. API ${COMPILER_API_VERSION}.`);

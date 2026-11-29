@@ -158,6 +158,11 @@ behavior. Strict canonical mode reports it and asks for a manual decision.
 `spawn || { ... }` is deprecated. Both spellings are accepted; the formatter
 emits `spawn { ... }`.
 
+`default` and `from` are contextual: they have keyword meaning only in
+import/export positions and remain ordinary identifiers elsewhere. `module`
+and `type` stay reserved keywords in both editions; making them contextual is
+not part of the v0.2 cleanup.
+
 ## 3. Grammar
 
 This grammar is the canonical v0.2 surface. Deprecated aliases and old forms are

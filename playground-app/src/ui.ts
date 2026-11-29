@@ -157,6 +157,12 @@ export interface DisplayIssue {
   readonly code: string;
   readonly message: string;
   readonly hint: string | null;
+  /** Optional source jump metadata for click-to-cursor. */
+  readonly file?: string;
+  readonly line?: number;
+  readonly column?: number;
+  readonly index?: number;
+  readonly onJump?: (issue: DisplayIssue) => void;
 }
 
 export function renderIssues(
@@ -171,10 +177,19 @@ export function renderIssues(
   }
   for (const item of issues) {
     const node = element("li", "issue");
+    const location =
+      item.file !== undefined && item.line !== undefined && item.column !== undefined
+        ? ` ${item.file}:${String(item.line)}:${String(item.column)}`
+        : "";
     node.append(element("code", undefined, item.code));
-    node.append(document.createTextNode(` ${item.message}`));
+    node.append(document.createTextNode(`${location} ${item.message}`));
     if (item.hint !== null && item.hint !== "") {
       node.append(document.createTextNode(` Hint: ${item.hint}`));
+    }
+    if (item.onJump !== undefined && item.index !== undefined) {
+      node.classList.add("jumpable");
+      node.title = "Click to jump to the source location";
+      node.addEventListener("click", () => item.onJump?.(item));
     }
     list.append(node);
   }

@@ -75,3 +75,57 @@ export function lineNumbers(text: string): string {
   const count = text === "" ? 1 : text.split("\n").length;
   return Array.from({ length: count }, (_, index) => String(index + 1)).join("\n");
 }
+
+export interface SourcePosition {
+  /** One-based line and column, plus the UTF-16 index a textarea expects. */
+  readonly line: number;
+  readonly column: number;
+  readonly index: number;
+}
+
+function utf8Length(codePoint: string): number {
+  const value = codePoint.codePointAt(0) ?? 0;
+  if (value <= 0x7f) return 1;
+  if (value <= 0x7ff) return 2;
+  if (value <= 0xffff) return 3;
+  return 4;
+}
+
+/** Converts a UTF-8 byte offset from a diagnostic into an editor position. */
+export function byteOffsetToPosition(text: string, byteOffset: number): SourcePosition {
+  let bytes = 0;
+  let index = 0;
+  let line = 1;
+  let column = 1;
+  for (const codePoint of text) {
+    const length = utf8Length(codePoint);
+    if (bytes + length > byteOffset) return { line, column, index };
+    bytes += length;
+    index += codePoint.length;
+    if (codePoint === "\n") {
+      line++;
+      column = 1;
+    } else {
+      column++;
+    }
+  }
+  return { line, column, index };
+}
+
+/** Converts an editor position back to a UTF-8 byte offset. */
+export function positionToByteOffset(text: string, line: number, column: number): number {
+  let bytes = 0;
+  let currentLine = 1;
+  let currentColumn = 1;
+  for (const codePoint of text) {
+    if (currentLine === line && currentColumn === column) return bytes;
+    bytes += utf8Length(codePoint);
+    if (codePoint === "\n") {
+      currentLine++;
+      currentColumn = 1;
+    } else {
+      currentColumn++;
+    }
+  }
+  return bytes;
+}
