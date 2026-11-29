@@ -195,6 +195,23 @@ pub mod astra_rt {
         text.parse::<i32>().map_err(|_| ParseIntError)
     }
 
+    /// Reads one line from stdin with its line ending removed. The `io`
+    /// foreign module maps to these helpers so interactive programs can be
+    /// driven by piped input in tests.
+    pub fn read_line() -> String {
+        use std::io::BufRead;
+        let mut line = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut line);
+        while line.ends_with('\n') || line.ends_with('\r') {
+            line.pop();
+        }
+        line
+    }
+
+    pub fn read_int() -> Result<i32, ParseIntError> {
+        parse_int(&read_line())
+    }
+
     /// Byte-range slicing for the two slice-like built-ins. Neo Astra slices
     /// use byte offsets; string slices must land on UTF-8 boundaries.
     pub trait AstraSlice {

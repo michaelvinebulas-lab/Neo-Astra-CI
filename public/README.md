@@ -18,6 +18,7 @@ Neo Astra `1.2.0` is out. The table below is the current support contract.
 | C17 target | **Shipped** | Emits executables, static libraries, and shared libraries. |
 | JavaScript ESM target | **Shipped** | Produces readable ESM output. |
 | TypeScript ESM target | **Shipped** | Produces readable TypeScript output. |
+| Rust target | **Preview (1.4)** | Emits a dependency-free Rust binary from the shared typed IR; `foreign module` calls map to C ABI functions. Tasks/channels, `@script:*`, and manual memory are not supported yet. |
 | Nova runtime | **Shipped** | Covers `run`, `eval`, `watch`, `repl`, and `test` during development. |
 | NoPM | **Shipped** | Package graph, lockfile, store, and source adapters. |
 | Language server (LSP) | **In progress** | Phase 1 is under construction and isn't in the 1.2 package. |
@@ -111,7 +112,7 @@ If you'd rather not type it all out, a ready-to-run copy lives in [`examples/hel
 - **A statically typed frontend.** That means a lexer, parser, resolver, capability and mode inference, a type checker, error effects, and structured diagnostics.
 - **Edition `0.2` language features.** `if let` / `while let`, ranges in `for` loops and slices, bitwise integer operators, `char` and scalar literals, immediate lambdas, and the complete integer/float suffix table, all behind the edition gate.
 - **The `astra` CLI**, with `check`, `fmt`, `build`, `doctor`, `ast`, and `explain`.
-- **Four backends:** native, C, JavaScript, and TypeScript. Inline `@script:js`, `@script:ts`, `@script:c`, and `@script:cpp` blocks are emitted with boundary validation. Any other script target is rejected with a clear error.
+- **Five backends:** native, C, JavaScript, TypeScript, and (in 1.4 preview) Rust. Inline `@script:js`, `@script:ts`, `@script:c`, and `@script:cpp` blocks are emitted with boundary validation. Any other script target is rejected with a clear error.
 - **The `nova` development runtime.**
 - **NoPM package management**, with support for path, Git, npm, Cargo, PyPI, NuGet, OCI, and `sys:` sources.
 - **Standalone, stripped release archives** for the three supported platforms.

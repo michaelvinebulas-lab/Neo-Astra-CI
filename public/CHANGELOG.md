@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The 1.4 Rust backend preview: `target: "rust"` emits a dependency-free Rust
+  binary with a generated `Cargo.toml`, an `io` stdin host module, and verified
+  `cargo build --release` stress programs.
+- `astra doctor --target rust` resolves `rustc` through `ASTRA_RUSTC`, a rustup
+  pin, or PATH without downloads.
+
 - The Apache-2.0 license, a `NOTICE` file, and `CONTRIBUTORS.md`.
 - The public onboarding files: `README.md`, `INSTALL.md`, `SECURITY.md`, `CONTRIBUTING.md`, `.github/CODEOWNERS`, and `examples/hello`.
 - npm provenance and GitHub release artifact attestations.

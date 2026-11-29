@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- A Rust backend preview (`target: "rust"`) that emits a self-contained Rust
+  binary, a generated `Cargo.toml`, and an `io` host module for stdin-backed
+  programs. Large stress programs and an interactive stdin/stdout example are
+  verified with `cargo build --release`.
+- A `rust` rung for `astra doctor` (`--target rust`) with `ASTRA_RUSTC` override
+  and `rustup` pin support.
+
 ## [1.2.0] - 2026-11-28
 
 ### Added

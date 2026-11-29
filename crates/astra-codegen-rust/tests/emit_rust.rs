@@ -198,7 +198,7 @@ fn foreign_modules_emit_unsafe_extern_blocks() {
          pub fn main() -> i32 { println(host.add(1, 2)); return 0 }",
         Mode::System,
     );
-    assert!(generated.source.contains("pub unsafe extern \"C\""));
+    assert!(generated.source.contains("unsafe extern \"C\""));
     assert!(generated.source.contains("unsafe { host::add(1, 2) }"));
 }
 

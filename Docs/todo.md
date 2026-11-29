@@ -472,13 +472,14 @@ First slice evidence:
       map; `03` ownership/GC boundary.
 - [x] `04` compiler API target and `rust-source`/`rust-manifest` artifacts; `05`
       `astra-codegen-rust` with deterministic emission and rustc-run tests.
-- [ ] `06` toolchain/`doctor` rung (tests call `rustc` directly).
-- [ ] `07` Cargo adapter parity and lockfile tests.
-- [x] `08` `foreign module`, `! E` → `Result`, panic/error mapping;
-      `@script:rust` deferred.
+- [x] `06` `astra doctor --target rust` (`ASTRA_RUSTC` → rustup pin → PATH).
+- [x] `07` Cargo adapter integrity test + generated binary linking a `path`
+      package.
+- [x] `08` `foreign module`, `! E` → `Result`, panic/error mapping; `io` stdin
+      host module; `@script:rust` deferred.
 - [x] `09` 17 shared conformance cases pass; 3 owned gaps + stale-gate ledger;
-      reject cases unit-tested.
-- [ ] `10` spec target row, public README/example crate, CHANGELOG entry.
+      two large stress programs build as release binaries and run.
+- [x] `10` public target row, both CHANGELOGs, `examples/rust-interactive/`.
 
 ### Go — `LS-GO-01`…`10`
 

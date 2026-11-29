@@ -61,19 +61,18 @@ First slice landed; evidence and the honest gap ledger are in
 - [x] `LS-RUST-05` `astra-codegen-rust`: deterministic `.rs` emission from the
       shared typed IR, embedded dependency-free runtime, generated `Cargo.toml`,
       unit and rustc-run tests.
-- [ ] `LS-RUST-06` Toolchain: resolve `rustc`/`cargo`, honor `ASTRA_RUSTC`, pin
-      versions in `astra doctor`, offline no-download path. (Tests call `rustc`
-      directly; the doctor rung is still open.)
-- [ ] `LS-RUST-07` Packages: verify the existing Cargo adapter covers path/git/
-      crates.io packages for `rust` builds; add lockfile and integrity tests.
+- [x] `LS-RUST-06` Toolchain: `astra doctor --target rust` resolves
+      `ASTRA_RUSTC` → rustup pin → PATH with no downloads; unit-tested.
+- [x] `LS-RUST-07` Packages: Cargo adapter integrity/lifecycle test plus a
+      generated Rust binary that links a local `path` package through `extern "C"`.
 - [x] `LS-RUST-08` Interop: `foreign module` → `unsafe extern "C"` declarations
       and namespaced calls; `! E` → `Result<T, E>` with `Ok(expr?)` propagation;
       panic/abort mapping. `@script:rust` is deferred.
 - [x] `LS-RUST-09` Conformance: 17 shared cases pass emit → rustc → run →
       `.expected`; 3 owned gaps (`channels`, `channel_messages`, `defer_order`)
       with a stale-gate ledger. Reject cases are unit-tested.
-- [ ] `LS-RUST-10` Docs/release: spec target row, public README, example crate,
-      CHANGELOG entry. (Evidence report landed; release docs still open.)
+- [x] `LS-RUST-10` Docs/release: public target matrix row, both CHANGELOGs,
+      and the runnable `examples/rust-interactive/` example.
 
 ## 3. Go — `LS-GO-*`
 

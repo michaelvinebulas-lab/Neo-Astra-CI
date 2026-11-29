@@ -87,11 +87,41 @@ emitted; that remains part of `LS-RUST-08` follow-up work.
 The ledger fails if a listed case starts emitting, so gaps cannot rot into
 permanent skips.
 
+## Large programs and real Rust binaries
+
+`crates/astra-codegen-rust/tests/stress.rs` generates two large Neo Astra
+programs (721 and 1,391 source lines: dozens of helper functions, 120/250 map
+entries, struct/enum values, UTF-8 strings, error matches, and loops). Each is
+compiled through the shared typed IR, written with its generated `Cargo.toml`
+into a standalone crate, built with `cargo build --release --offline`, and the
+resulting **release binary** is executed and compared with exact expected
+stdout. This answers the "does the Rust binary actually compile?" question
+directly rather than relying on `rustc` smoke tests.
+
+`crates/astra-codegen-rust/tests/interactive.rs` compiles
+`examples/rust-interactive/main.ns` through the compiler API to `rust-source`
+and `rust-manifest`, builds the release binary, and drives it with piped stdin:
+
+- `echo 6` → `Enter a number:` / `720`, exit `0`.
+- `echo -4` → `Enter a number:` / `invalid input`, exit `1`.
+
+The `io` foreign module maps to `astra_rt::read_line` / `astra_rt::read_int`, so
+there is no hard-coded input in the program or the test.
+
+## Toolchain, packages, and release docs
+
+- `LS-RUST-06`: `astra doctor --target rust` resolves `rustc` through
+  `ASTRA_RUSTC`, an optional `rustup` pin (`RUSTUP_TOOLCHAIN`), then PATH. It
+  never downloads a compiler, so offline resolution is the normal path.
+- `LS-RUST-07`: the Cargo adapter test asserts checksum integrity and disabled
+  lifecycle scripts; `cargo_parity.rs` builds a generated Rust binary against a
+  local `path` package and links its `extern "C"` function.
+- `LS-RUST-10`: the public target matrix lists the Rust preview, both
+  CHANGELOGs record it, and `examples/rust-interactive/` is a runnable example.
+
 ## Remaining work in this surface
 
-- `LS-RUST-06`: add a `rustc` rung to `astra doctor` (pin → cache → PATH,
-  `ASTRA_RUSTC` override). Tests currently call `rustc` directly.
-- `LS-RUST-07`: verify Cargo adapter lockfile/integrity parity for path/git/
-  crates.io packages in Rust builds.
-- `LS-RUST-10`: add the `rust` row to the public target/ABI matrix and the
-  1.4 CHANGELOG entry.
+- Task/channel runtime and `defer` lowering (the three conformance gaps above).
+- Multi-module Rust project emission; the compiler API project-graph path is
+  still C-only.
+- `@script:rust` inline foreign blocks.

@@ -515,6 +515,7 @@ fn print_help() {
     println!("doctor options:");
     println!("  --json                 Print a machine-readable diagnosis");
     println!("  --no-download          Do not fetch a missing pinned C toolchain");
+    println!("  --target <name>        Toolchain to inspect: c (default) or rust");
     println!();
     println!("fmt options:");
     println!("  --check                Report formatting differences without writing");
@@ -1209,6 +1210,7 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
     let mut dir: Option<String> = None;
     let mut json = false;
     let mut no_download = false;
+    let mut target = "c".to_owned();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -1227,6 +1229,14 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
                 }
                 i += 2;
             }
+            "--target" => {
+                if i + 1 >= args.len() {
+                    eprintln!("astra-native: --target requires a value");
+                    return ExitCode::FAILURE;
+                }
+                target = args[i + 1].clone();
+                i += 2;
+            }
             other if !other.starts_with('-') && dir.is_none() => {
                 dir = Some(other.to_owned());
                 i += 1;
@@ -1237,6 +1247,39 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
     let directory = std::path::absolute(dir.unwrap_or_else(|| ".".to_owned()))
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|_| ".".to_owned());
+
+    if target == "rust" {
+        let result = astra_toolchain::rust::doctor_rust(
+            &astra_toolchain::doctor::SystemProbe,
+            std::env::var("ASTRA_RUSTC").ok().as_deref(),
+            std::env::var("RUSTUP_TOOLCHAIN").ok().as_deref(),
+        );
+        let ok = result.winner.is_some();
+        if json {
+            #[derive(serde::Serialize)]
+            struct RustDoctorReport {
+                ok: bool,
+                doctor: astra_toolchain::rust::RustDoctorResult,
+            }
+            let out = RustDoctorReport { ok, doctor: result };
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        } else {
+            for attempt in &result.attempts {
+                println!("  {}: {}", attempt.rung, attempt.detail);
+            }
+            if let Some(winner) = &result.winner {
+                println!("resolved: {} ({})", winner.path, winner.version);
+            } else if let Some(error) = &result.error {
+                eprintln!("unresolved: {error}");
+            }
+        }
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
     let (build, build_present) = match load_build_manifest(&directory) {
         Ok(value) => value,
         Err(error) => {

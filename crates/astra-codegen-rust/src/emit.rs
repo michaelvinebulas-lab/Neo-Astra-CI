@@ -1019,6 +1019,42 @@ impl<'a> Emitter<'a> {
                 format!("{header}pub type {name} = {ty};\n")
             }
             ItemKind::ForeignModule(declaration) => {
+                if declaration.name == "io" {
+                    let mut wrappers = Vec::new();
+                    for function in &declaration.functions {
+                        if !function.parameters.is_empty() {
+                            self.reject(
+                                "NS8021",
+                                format!(
+                                    "io.{} does not take parameters in the Rust backend",
+                                    function.name
+                                ),
+                            );
+                            continue;
+                        }
+                        let name = ident(&function.name);
+                        match function.name.as_str() {
+                            "read_line" => wrappers.push(format!(
+                                "    pub fn {name}() -> String {{ astra_rt::read_line() }}"
+                            )),
+                            "read_int" => wrappers.push(format!(
+                                "    pub fn {name}() -> Result<i32, astra_rt::ParseIntError> {{ astra_rt::read_int() }}"
+                            )),
+                            other => {
+                                self.reject(
+                                    "NS8021",
+                                    format!(
+                                        "io.{other} is not a supported Rust backend host function"
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    return format!(
+                        "{header}pub mod io {{\n    use crate::astra_rt;\n{}\n}}\n",
+                        wrappers.join("\n")
+                    );
+                }
                 let module = ident(&declaration.name);
                 let functions: Vec<String> = declaration
                     .functions
@@ -1042,7 +1078,7 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 format!(
-                    "{header}pub mod {module} {{\n    pub unsafe extern \"C\" {{\n{}\n    }}\n}}\n",
+                    "{header}pub mod {module} {{\n    unsafe extern \"C\" {{\n{}\n    }}\n}}\n",
                     functions.join("\n")
                 )
             }
