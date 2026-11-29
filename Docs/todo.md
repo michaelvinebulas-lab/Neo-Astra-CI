@@ -359,8 +359,8 @@ here were carried into `1.3.0` with the pillar proofs, not dropped.
 ## 1.3.0 - vision pillars
 
 One release per founding pillar, worked one at a time from
-`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; the rest are
-scheduled here.
+`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0` and `PV-02` is
+proven; the rest are scheduled here.
 
 ### PV-02 — modes as capabilities (proven)
 
