@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use astra_capabilities::{Mode, ModeInference, infer_module_mode_named, infer_project};
 #[allow(unused_imports)]
 use astra_codegen_c::{CModule, IntegerPolicy as CIntegerPolicy};
+use astra_codegen_rust::{IntegerPolicy as RustIntegerPolicy, RustModule};
 use astra_core::canonical::check_canonical as lint_canonical;
 use astra_core::checker::{CheckOptions, TypeAnnotation, check_resolved};
 use astra_core::diagnostic::Diagnostic;
@@ -1012,7 +1013,7 @@ impl FrontendCompiler {
     /// Checks and attaches typed IR for one backend target.
     #[must_use]
     pub fn compile(&self, request: &CompileRequest) -> CompileResponse {
-        if !matches!(request.target.as_str(), "js" | "ts" | "c") {
+        if !matches!(request.target.as_str(), "js" | "ts" | "c" | "rust") {
             return CompileResponse::failure(vec![
                 Diagnostic::error(
                     "NS8001",
@@ -1021,7 +1022,7 @@ impl FrontendCompiler {
                         request.target
                     ),
                 )
-                .with_hint("Use target 'js', 'ts', or 'c'."),
+                .with_hint("Use target 'js', 'ts', 'c', or 'rust'."),
             ])
             .with_metadata(json!({
                 "target": request.target,
@@ -1096,10 +1097,10 @@ impl FrontendCompiler {
                                     if request.target == "c" {
                                         let c_module = CModule {
                                             name: checked.module.name.clone(),
-                                            ast: module,
-                                            hir: checked.module,
-                                            annotations: checked.annotations,
-                                            manual_memory_scopes: checked.manual_memory_scopes,
+                                            ast: module.clone(),
+                                            hir: checked.module.clone(),
+                                            annotations: checked.annotations.clone(),
+                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
                                             integer_policy: match request.integer_policy {
                                                 IntegerPolicy::Wrapping => CIntegerPolicy::Wrapping,
                                                 IntegerPolicy::SafeChecked => {
@@ -1135,6 +1136,49 @@ impl FrontendCompiler {
                                                         "content": content,
                                                     }));
                                                 }
+                                            }
+                                            Err(backend_error) => {
+                                                return CompileResponse::failure(vec![
+                                                    Diagnostic::error(
+                                                        backend_error.code.clone(),
+                                                        backend_error.message.clone(),
+                                                    ),
+                                                ]);
+                                            }
+                                        }
+                                    } else if request.target == "rust" {
+                                        let rust_module = RustModule {
+                                            name: checked.module.name.clone(),
+                                            ast: module.clone(),
+                                            hir: checked.module.clone(),
+                                            annotations: checked.annotations.clone(),
+                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            integer_policy: match request.integer_policy {
+                                                IntegerPolicy::Wrapping => RustIntegerPolicy::Wrapping,
+                                                IntegerPolicy::SafeChecked => {
+                                                    RustIntegerPolicy::SafeChecked
+                                                }
+                                                IntegerPolicy::Arbitrary => {
+                                                    RustIntegerPolicy::Arbitrary
+                                                }
+                                            },
+                                        };
+                                        match astra_codegen_rust::generate(&rust_module) {
+                                            Ok(generated) => {
+                                                response = response
+                                                    .with_ir(ir)
+                                                    .with_artifact(json!({
+                                                        "type": "rust-source",
+                                                        "name": format!("{}.rs", module_stem(&request.source.path)),
+                                                        "filename": format!("{}.rs", module_stem(&request.source.path)),
+                                                        "content": generated.source,
+                                                    }))
+                                                    .with_artifact(json!({
+                                                        "type": "rust-manifest",
+                                                        "name": "Cargo.toml",
+                                                        "filename": "Cargo.toml",
+                                                        "content": generated.manifest,
+                                                    }));
                                             }
                                             Err(backend_error) => {
                                                 return CompileResponse::failure(vec![
@@ -1676,6 +1720,17 @@ mod tests {
         assert!(output.contains(r#""integerPolicy":"wrapping""#), "{output}");
         assert!(output.contains(r#""annotations":[{"#), "{output}");
         assert!(!output.contains("NS9999"), "{output}");
+    }
+
+    #[test]
+    fn compile_emits_rust_source_artifacts() {
+        let output = process_json(
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\npub fn main() -> i32 { return 0 }\n"},"target":"rust","mode":"core"}}"#,
+        );
+        assert!(output.contains(r#""type":"rust-source""#), "{output}");
+        assert!(output.contains(r#""type":"rust-manifest""#), "{output}");
+        assert!(output.contains("astra_main"), "{output}");
+        assert!(!output.contains("NS8001"), "{output}");
     }
 
     #[test]

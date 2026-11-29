@@ -43,32 +43,37 @@ into this branch and resolve shared-file conflicts by keeping both sides.
 
 ## 2. Rust — `LS-RUST-*`
 
-- [ ] `LS-RUST-01` Decision record: `rust` target, modes `core`/`app`/`system`
+First slice landed; evidence and the honest gap ledger are in
+[`LanguageSurfaces-1.4-Rust.md`](LanguageSurfaces-1.4-Rust.md).
+
+- [x] `LS-RUST-01` Decision record: `rust` target, modes `core`/`app`/`system`
       (web only through an explicit host bridge), Rust ABI vs `extern "C"`
       boundary, and the unsupported subset.
-- [ ] `LS-RUST-02` Type map: `i8..i64`/`u8..u64` → Rust integers, `usize/isize`,
-      `str` → `&str`/`String`, `bytes` → `Vec<u8>`, arrays → `Vec<T>`, maps →
-      ordered map wrapper (insertion order), `Option`/`Result` → std types,
-      structs/enums → Rust enums, `Task`/`Channel` → scoped host tasks.
-- [ ] `LS-RUST-03` Ownership: Rust owns its allocations; Neo managed values are
-      copied or explicitly rooted; `Ptr<T>`/`Region` stay system-mode gated and
-      cannot be aliased by generated safe Rust.
-- [ ] `LS-RUST-04` Compiler API: `target: "rust"` in `check`/`compile`,
-      `rust-source` artifacts, `NS8xxx` diagnostics for unsupported constructs.
-- [ ] `LS-RUST-05` `astra-codegen-rust`: `.rs` module per Neo module, qualified
-      symbols, monomorphized generics, tree-shaken helpers, formatter-stable
-      output, deterministic tests.
+- [x] `LS-RUST-02` Type map: `i8..i64`/`u8..u64` → Rust integers, `usize/isize`,
+      `str` → `String`, `bytes` → `Vec<u8>`, arrays → `Vec<T>`, maps →
+      `astra_rt::OrderedMap` (insertion order), `Option`/`Result` → std types,
+      structs/enums → Rust structs/enums. `Task`/`Channel` are gapped.
+- [x] `LS-RUST-03` Ownership: Rust owns its allocations; `@memory(manual)` is
+      rejected rather than silently reinterpreted; `Ptr<T>`/`Region` are
+      rejected in this slice.
+- [x] `LS-RUST-04` Compiler API: `target: "rust"` in `check`/`compile`,
+      `rust-source` + `rust-manifest` artifacts, `NS8xxx` diagnostics.
+- [x] `LS-RUST-05` `astra-codegen-rust`: deterministic `.rs` emission from the
+      shared typed IR, embedded dependency-free runtime, generated `Cargo.toml`,
+      unit and rustc-run tests.
 - [ ] `LS-RUST-06` Toolchain: resolve `rustc`/`cargo`, honor `ASTRA_RUSTC`, pin
-      versions in `astra doctor`, offline no-download path.
+      versions in `astra doctor`, offline no-download path. (Tests call `rustc`
+      directly; the doctor rung is still open.)
 - [ ] `LS-RUST-07` Packages: verify the existing Cargo adapter covers path/git/
       crates.io packages for `rust` builds; add lockfile and integrity tests.
-- [ ] `LS-RUST-08` Interop: `foreign module` → `extern "C"` declarations and
-      generated Rust bindings; map `! E` to `Result<T, E>`; translate panics at
-      the boundary. `@script:rust` is deferred unless the boundary is proven.
-- [ ] `LS-RUST-09` Conformance: shared integer/UTF-8/error cases, Rust-specific
-      ownership cases, rejects, and a CI runner on all Tier-1 hosts.
+- [x] `LS-RUST-08` Interop: `foreign module` → `unsafe extern "C"` declarations
+      and namespaced calls; `! E` → `Result<T, E>` with `Ok(expr?)` propagation;
+      panic/abort mapping. `@script:rust` is deferred.
+- [x] `LS-RUST-09` Conformance: 17 shared cases pass emit → rustc → run →
+      `.expected`; 3 owned gaps (`channels`, `channel_messages`, `defer_order`)
+      with a stale-gate ledger. Reject cases are unit-tested.
 - [ ] `LS-RUST-10` Docs/release: spec target row, public README, example crate,
-      CHANGELOG entry.
+      CHANGELOG entry. (Evidence report landed; release docs still open.)
 
 ## 3. Go — `LS-GO-*`
 

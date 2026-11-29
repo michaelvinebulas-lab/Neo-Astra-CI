@@ -176,6 +176,7 @@ impl ProjectManifests {
         match target.as_str() {
             "native" | "c" => "c".to_owned(),
             "ts" => "ts".to_owned(),
+            "rust" => "rust".to_owned(),
             _ => "js".to_owned(),
         }
     }
@@ -1999,7 +2000,7 @@ mod tests {
 
     #[test]
     fn parse_target_accepts_known_targets() {
-        for t in ["js", "ts", "c"] {
+        for t in ["js", "ts", "c", "rust"] {
             assert!(parse_target(t).is_ok(), "{t}");
         }
     }

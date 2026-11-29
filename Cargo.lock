@@ -50,11 +50,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "astra-codegen-rust"
+version = "1.2.0"
+dependencies = [
+ "astra-capabilities",
+ "astra-compiler-api",
+ "astra-core",
+ "tempfile",
+]
+
+[[package]]
 name = "astra-compiler-api"
 version = "1.2.0"
 dependencies = [
  "astra-capabilities",
  "astra-codegen-c",
+ "astra-codegen-rust",
  "astra-core",
  "serde",
  "serde_json",

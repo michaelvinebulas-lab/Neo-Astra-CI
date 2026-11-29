@@ -6,6 +6,7 @@ members = [
   "crates/astra-compiler-api",
   "crates/astra-wasm",
   "crates/astra-codegen-c",
+  "crates/astra-codegen-rust",
   "crates/astra-nopm",
   "crates/astra-cli",
   "crates/astra-lsp",
@@ -25,6 +26,7 @@ astra-capabilities = { path = "crates/astra-capabilities" }
 astra-nova = { path = "crates/astra-nova" }
 astra-compiler-api = { path = "crates/astra-compiler-api" }
 astra-codegen-c = { path = "crates/astra-codegen-c" }
+astra-codegen-rust = { path = "crates/astra-codegen-rust" }
 astra-manifest = { path = "crates/astra-manifest" }
 astra-nopm = { path = "crates/astra-nopm" }
 astra-toolchain = { path = "crates/astra-toolchain" }

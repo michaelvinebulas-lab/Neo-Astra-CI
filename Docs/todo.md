@@ -457,13 +457,20 @@ per [`WORKFLOW-1.4.md`](../WORKFLOW-1.4.md).
 
 ### Rust — `LS-RUST-01`…`10`
 
-- [ ] `01` decision record (target id, modes, ABI, unsupported subset); `02` type
+First slice evidence:
+[`Report/LanguageSurfaces-1.4-Rust.md`](Report/LanguageSurfaces-1.4-Rust.md).
+
+- [x] `01` decision record (target id, modes, ABI, unsupported subset); `02` type
       map; `03` ownership/GC boundary.
-- [ ] `04` compiler API target and `rust-source` artifacts; `05`
-      `astra-codegen-rust`; `06` toolchain/`doctor` rung.
-- [ ] `07` Cargo adapter parity and lockfile tests; `08` `foreign module`,
-      panic/error mapping, `@script:rust` deferred.
-- [ ] `09` conformance + rejects + gap ledger; `10` spec/README/example/CHANGELOG.
+- [x] `04` compiler API target and `rust-source`/`rust-manifest` artifacts; `05`
+      `astra-codegen-rust` with deterministic emission and rustc-run tests.
+- [ ] `06` toolchain/`doctor` rung (tests call `rustc` directly).
+- [ ] `07` Cargo adapter parity and lockfile tests.
+- [x] `08` `foreign module`, `! E` → `Result`, panic/error mapping;
+      `@script:rust` deferred.
+- [x] `09` 17 shared conformance cases pass; 3 owned gaps + stale-gate ledger;
+      reject cases unit-tested.
+- [ ] `10` spec target row, public README/example crate, CHANGELOG entry.
 
 ### Go — `LS-GO-01`…`10`
 
