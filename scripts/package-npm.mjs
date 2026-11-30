@@ -115,31 +115,13 @@ if (buildPlatform) {
     });
   }
 
-  copyFile(
-    join(sourceDir, "bin", `astra${executable}`),
-    join(platformOut, "bin", `astra${executable}`),
-    0o755,
-  );
-  copyFile(
-    join(sourceDir, "bin", `astra-compiler${executable}`),
-    join(platformOut, "bin", `astra-compiler${executable}`),
-    0o755,
-  );
-  copyFile(
-    join(sourceDir, "bin", `nova${executable}`),
-    join(platformOut, "bin", `nova${executable}`),
-    0o755,
-  );
-  copyFile(
-    join(sourceDir, "bin", `nopm${executable}`),
-    join(platformOut, "bin", `nopm${executable}`),
-    0o755,
-  );
-  copyFile(
-    join(sourceDir, "bin", `astra-lsp${executable}`),
-    join(platformOut, "bin", `astra-lsp${executable}`),
-    0o755,
-  );
+  for (const name of ["astra", "astra-compiler", "nova", "nopm", "astra-lsp"]) {
+    copyFile(
+      join(sourceDir, "bin", `${name}${executable}`),
+      join(platformOut, "bin", `${name}${executable}`),
+      0o755,
+    );
+  }
   // Copy the entire typescript payload (tsc + declaration libraries).
   const { cpSync } = await import("node:fs");
   cpSync(join(sourceDir, "typescript"), join(platformOut, "typescript"), {

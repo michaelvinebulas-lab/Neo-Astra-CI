@@ -71,10 +71,14 @@ function hasLifecycleScripts(directory: string): boolean {
   return /"scripts"\s*:\s*\{[^}]*"postinstall"/u.test(readFileSync(manifestPath, "utf8"));
 }
 
-export function hashPathPackage(directory: string): string {
+export function hashPathPackage(
+  directory: string,
+  excluded: readonly string[] = [],
+): string {
   const files: string[] = [];
   const visit = (current: string): void => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (excluded.includes(entry.name)) continue;
       const full = join(current, entry.name);
       if (entry.isDirectory()) visit(full);
       else if (entry.isFile()) files.push(full);
