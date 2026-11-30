@@ -517,21 +517,126 @@ Make Neo Astra usable like an established language: the whole mode/capability,
 dependency, and package story is complete and consistent across targets, not just
 a set of isolated features. `high` is intentionally reserved for `1.6.0`.
 
-- [ ] Complete the built-in mode matrix: `core`, `app`, `web`, and `system`
-      work on every target that claims them, with explicit unsupported paths
-      instead of silent degradation.
-- [ ] Make `@requires`, `@tags`, and least-privileged inference fully enforced
-      and explainable (`astra explain`, diagnostics, and build metadata) across
-      modules and packages.
-- [ ] Complete the dependency and package suite: all NoPM adapters, lockfile
-      parity, reproducible installs, registries, workspaces, and CLI/playground
-      parity for dependency workflows.
-- [ ] Establish a standard-library surface: collections, strings/bytes, math,
-      time, errors, and channels/tasks, with conformance on every target.
-- [ ] Stable API/ABI story: versioned compiler boundary, library artifacts,
-      cross-module and cross-package linking, and documented package contracts.
-- [ ] Tooling for the full surface: formatter, explainability, LSP, plugin host,
-      and package-aware project workflows.
+**Baseline:** this release is planned from the tip of
+`work/1.4-language-surfaces`, not from the released `1.3.0` `master`. Every item
+therefore includes 1.4's targets — Rust, Go, Lua, Ruby, Java,
+`wasm32-web`/`wasm32-wasi`, and the first-party machine-code backend — in
+addition to native, C, JS, TS, and Nova. If 1.4 has not yet been fast-forwarded
+into `master`, branch 1.5 from the 1.4 tip and sync from 1.4, not directly from
+`master`.
+
+### SUITE-01 - mode matrix on every target
+
+- [ ] Inventory the declared mode/capability matrix for native, C, JS, TS, Rust,
+      Go, Lua, Ruby, Java, Wasm (web + WASI), machine-code, and Nova.
+- [ ] Define and enforce which of `core`, `app`, `web`, and `system` each target
+      actually supports; unsupported combinations must fail with an explicit
+      diagnostic instead of silent degradation.
+- [ ] Record target-specific capability sets (FFI, `fs`, `net`, threads, manual
+      memory, GC, host bindings) in one portable matrix consumed by compiler,
+      CLI, LSP, doctor, and docs.
+- [ ] Add a conformance matrix where every mode/target pair is either `PASS`
+      with evidence or `UNSUPPORTED` with a stable error code and reason.
+- [ ] Verify CLI, `astra explain`, Nova JSON, and LSP publish identical mode
+      diagnostics and reasons for the same source on each target.
+- [ ] Verify `astra doctor --target <name>` resolves every 1.4 toolchain with
+      deterministic output and a documented fallback ladder.
+
+### SUITE-02 - tags and least-privileged inference
+
+- [ ] Complete the built-in tag vocabulary, including 1.4 host/FFI tags (Rust
+      `io`, Go `io`, Lua table, Ruby Fiber/Thread, Java JNI, Wasm host bindings).
+- [ ] Reject unknown tags unless they are explicitly declared as scoped
+      user-defined capabilities; never silently widen or infer a stronger mode.
+- [ ] Enforce `@requires`, `@tags`, and widening checks across modules, imported
+      packages, and workspace boundaries, not just one file.
+- [ ] Emit complete `astra explain` reason trees with spans, forcing tags, and
+      the exact source line for every inferred requirement.
+- [ ] Record inferred/required/effective mode in build metadata on every target,
+      with the same values in CLI JSON and LSP diagnostics.
+- [ ] Add negative controls: conflicting tags, explicit narrower requires,
+      target-specific tags on unsupported targets, and cross-module conflicts.
+
+### SUITE-03 - complete NoPM package suite
+
+- [ ] Exercise all adapters end to end with offline fixtures: `path`, `git`,
+      `npm`, `cargo`, `pypi`, `nuget`, `oci`, `sys`, plus the 1.4 follow-ups
+      `go:`, `luarocks:`, `gem:`, `maven:`, and Wasm package target filtering.
+- [ ] Prove lockfile parity between the TypeScript CLI and native Rust `nopm`
+      for every adapter, byte-identical across machines and toolchains.
+- [ ] Enforce integrity, content hashes, lifecycle-script refusal, graph
+      referential integrity, symlink/junction containment, and target-scoped
+      dependencies on `install --locked`.
+- [ ] Implement and prove `nopm publish` to a registry with trusted
+      publishing/OIDC; versions are immutable and provenance is recorded.
+- [ ] Add workspace support: multi-package projects, path packages across a
+      workspace, version resolution, overrides, and deterministic relocking.
+- [ ] Reach CLI/playground parity for dependency workflows: full adapter set in
+      the CLI, gateway-free path workflows in the browser.
+- [ ] Keep all conformance offline; no adapter gate may depend on the network.
+- [ ] Close the PV-07 caveats recorded in the 1.3 task list.
+
+### SUITE-04 - standard library
+
+- [ ] Define a shared standard-library surface: collections, strings/bytes,
+      math, time, errors, channels/tasks, and mode-gated `io`/`fs`/`net`.
+- [ ] Publish the supported subset per target; unsupported items must fail with
+      a stable diagnostic rather than diverging silently.
+- [ ] Gate the standard library by edition (`0.1`, `0.2`) and keep behaviour
+      identical across native, C, JS, TS, Rust, Go, Lua, Ruby, Java, Wasm, and
+      machine-code except where a documented target boundary exists.
+- [ ] Add a conformance corpus for every standard-library item on every
+      supported target, plus Nova where the item is interpreted.
+- [ ] Add stress coverage for memory, concurrency, FFI boundary ownership, and
+      error propagation on all targets.
+- [ ] Document the standard library in the public README and generated docs,
+      with target support tables generated from the same matrix as SUITE-01.
+
+### SUITE-05 - stable API/ABI story
+
+- [ ] Version the compiler JSON-RPC boundary with an explicit compatibility gate
+      and a documented bump policy; reject mismatched `apiVersion` in clients.
+- [ ] Produce library artifacts (static/shared libraries, headers, symbol maps,
+      JARs, Rust/Go packages) with deterministic names and contents.
+- [ ] Support cross-module and cross-package linking with collision detection,
+      stable symbol mangling, and reproducible output.
+- [ ] Document package contracts: semver policy, ABI compatibility, feature
+      flags, supported targets, and deprecation process.
+- [ ] Pin ownership, string encoding, and multi-error mapping at the FFI
+      boundary (closes the PV-06 caveat).
+- [ ] Verify archives and npm packages actually contain the declared binaries
+      and manifests rather than relying on static script checks.
+- [ ] Keep releases byte-reproducible with SLSA provenance and no `NPM_TOKEN`.
+
+### SUITE-06 - tooling for the full surface
+
+- [ ] Formatter is stable and idempotent for every target and edition;
+      `canonical`, `migrate`, and `fmt --check` agree.
+- [ ] Explainability carries full reason trees, messages, hints, `related`
+      labels, and byte spans; LSP formatted text matches `astra fmt` output.
+- [ ] LSP handles multi-file workspaces, standard URIs, and no duplicate
+      diagnostics; built artifacts are verified, not just release scripts.
+- [ ] Implement the plugin host with a sandbox and capability gates; no plugin
+      may read project files or spawn processes without an explicit capability.
+- [ ] Make package-aware project workflows first-class in CLI and playground:
+      add/remove/lock/install/tree/explain with workspace awareness.
+- [ ] Close PLAY-001: run the PV-01 parity check from a real browser playground
+      worker, not only the Wasm bridge.
+- [ ] Keep every public PR gate green: build, SonarCloud duplication below 3%,
+      Semgrep, and the release run on all three Tier-1 hosts.
+
+### SUITE-07 - exit gate
+
+- [ ] Each checkbox above has committed evidence: driver, fixture, report, or
+      generated matrix; no claim without a reproducer and a negative control.
+- [ ] Run a red-team break/fix loop over every suite item, with active agents
+      trying to exploit the language and tools, then apply central fixes.
+- [ ] Keep an honest gap ledger under each suite code for anything deliberately
+      out of scope.
+- [ ] Sync this branch from `master` after each landed slice, then fast-forward
+      `master` from the 1.4/1.5 line only when every gate is green.
+- [ ] Cut `1.5.0` only after the sanitized public `source` PR, tag, release run,
+      npm packages, and playground are all verified.
 
 ## 1.6.0 - high-level mode
 
