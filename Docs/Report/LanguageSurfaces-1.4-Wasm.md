@@ -35,8 +35,10 @@ rejections, and an optional `wat2wasm` check that skips when wabt is absent.
 
 ## Manual gate
 
-No `clang`/`zig`/`wasm-ld` toolchain is installed on this host, so compiling
-the emitted WAT to a `.wasm` binary and executing the conformance corpus in a
-browser/WASI runtime remains a **manual Tier-1 release check**. The automated
-gate here is structural WAT validation plus the shared compiler-IR boundary.
-This is recorded honestly rather than claimed as executed.
+`wat2wasm` (wabt 1.0.39) was installed for this pass, so an optional test now
+validates the emitted module with a real WAT parser. No `clang`/`zig`/`wasm-ld`
+or browser/WASI runtime is installed here, so executing the compiled binary and
+the conformance corpus remains a **manual Tier-1 release check**. The automated
+gate is structural WAT validation, real `wat2wasm` validation when available,
+and the shared compiler-IR boundary. This is recorded honestly rather than
+claimed as executed.

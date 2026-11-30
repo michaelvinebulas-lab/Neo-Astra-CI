@@ -11,6 +11,7 @@ use astra_core::mode::Mode;
 use astra_core::parser::{parse, parse_with_options, ParseOptions};
 use astra_core::span::Span;
 use astra_core::types::Type;
+use std::process::Command;
 
 fn go_module(ast: Module, policy: IntegerPolicy, manual: bool) -> GoModule {
     let name = if ast.name.is_empty() {
@@ -641,4 +642,33 @@ fn unsupported_semantic_types_are_rejected_instead_of_becoming_interface() {
     )
     .expect_err("an unknown semantic type must be rejected");
     assert!(error.code.contains("NS8001"), "{error:?}");
+}
+
+#[test]
+fn generated_go_builds_and_runs_when_toolchain_is_available() {
+    if Command::new("go").arg("version").output().is_err() {
+        return; // Go is optional on this host.
+    }
+    let generated = emit("pub fn main() -> i32 { println(\"hello from go\"); return 0 }");
+    let directory = tempfile::tempdir().expect("tempdir");
+    std::fs::write(directory.path().join("go.mod"), &generated.manifest).expect("write go.mod");
+    std::fs::write(directory.path().join("main.go"), &generated.source).expect("write main.go");
+    let binary = directory.path().join("astra-main");
+    let build = Command::new("go")
+        .arg("build")
+        .arg("-o")
+        .arg(&binary)
+        .arg(".")
+        .current_dir(directory.path())
+        .output()
+        .expect("run go build");
+    assert!(
+        build.status.success(),
+        "go build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(binary).output().expect("run generated Go binary");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "generated Go exited badly: {stdout}");
+    assert!(stdout.contains("hello from go"), "stdout: {stdout}");
 }

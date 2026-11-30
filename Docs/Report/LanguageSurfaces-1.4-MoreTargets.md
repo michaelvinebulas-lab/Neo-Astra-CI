@@ -14,13 +14,13 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
   multi-value `(T, error)` handling is implemented; non-literal patterns are
   also rejected with `NS8021`.
 - Foreign modules emit cgo-style declarations; `io` host helpers map to stdin.
-- 21 structural tests pass after hardening (emission, rejects, determinism,
-  presence-aware map helpers, typed constructors, cgo safety, and expression
-  lowering).
-- **Manual gate:** the `go` toolchain is not installed on this host, so emitted
-  Go is structurally validated rather than compiled here. NoPM `go:` adapter
-  and goroutine/channel lowering are documented as follow-up work, not claimed
-  as executed.
+- 22 tests pass after hardening (emission, rejects, determinism, presence-aware
+  map helpers, typed constructors, cgo safety, expression lowering, plus an
+  optional real `go build`/run check).
+- Go 1.27 was installed for this pass, so emitted Go is compiled and executed
+  by an optional regression test; structural tests still cover all hosts.
+  NoPM `go:` adapter and goroutine/channel lowering are documented as
+  follow-up work, not claimed as executed.
 
 ## Lua — `LS-LUA-*`
 
@@ -28,10 +28,12 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
   embedded `Astra` runtime (tagged Option/Result, ordered maps, helpers).
 - Arrays/maps are tables; match lowers to an `if`/`elseif` IIFE chain; foreign
   modules become `require` namespaces with `pcall`-style error helpers.
-- 32 structural tests pass after hardening: statement-position control flow,
+- 33 tests pass after hardening: statement-position control flow,
   tagged error effects, width-aware arithmetic, pattern guards, map iteration,
   name hygiene, and nil map values are covered. Lua/LuaJIT are not installed,
-  so no runtime execution is claimed. `luarocks:` adapter is follow-up work.
+  Lua 5.4 was installed for this pass, so emitted Lua is parsed with `luac -p`
+  and executed by an optional regression test. `luarocks:` adapter is
+  follow-up work.
 
 ## Ruby — `LS-RUBY-*`
 

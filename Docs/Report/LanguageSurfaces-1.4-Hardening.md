@@ -6,10 +6,13 @@ security auditor) across Rust, Go, Lua, Ruby, Java, WebAssembly, machine code,
 C/native, and JS/TS. The agents could not edit repository files; every fix
 below was applied in the shared working tree by the main agent.
 
-`cargo test --workspace` passes with zero failures after all edits. Java is
-compiled with the installed `javac`; Rust stress programs are built with
-`cargo build --release`. Go, Lua, Ruby, and WAT execution remain manual
-Tier-1 release checks because those toolchains are not installed here.
+`cargo test --workspace` passes with zero failures after all edits, and
+`npm test` passes 248/248. Java is compiled with `javac`; Rust stress programs
+are built with `cargo build --release`. Ruby 3.4, Go 1.27, Lua 5.4, and wabt
+1.0.39 were installed for this hardening pass, so optional tests now execute
+generated Ruby/Go/Lua programs and validate generated WAT with `wat2wasm`.
+Full conformance execution in a browser/WASI runtime remains a manual Tier-1
+release check.
 
 ## Fixed concrete defects
 
@@ -73,7 +76,9 @@ Tier-1 release checks because those toolchains are not installed here.
   `checked_*`/`wrapping_*` are width-aware; nested pattern guards, bare `None`,
   map iteration, `unwrap_or`, strict `parse_int`, identifier hygiene, field
   sanitization, tuple structs, assignment evaluation, UTF-8 escapes, header
-  injection, `let` annotations, and nil map values are fixed (32 tests).
+  injection, `let` annotations, and nil map values are fixed (33 tests).
+  Generated Lua is now also parsed with `luac -p` and executed by an optional
+  test.
 - **Java:** tuple literals now carry type arguments rather than values; module
   stems are keyword-checked. A second pass added capturing typed helpers,
   type-aware/range-checked literals, narrowed `i8`/`i16` arithmetic, builtin
@@ -108,8 +113,7 @@ tightened to reject it with a stable code before enabling it:
 
 - **Lua:** ordinary arithmetic with no recoverable width still uses Lua's
   64-bit integers; checked/wrapping helpers at 64-bit widths and unannotated
-  `parse_int` are rejected; byte/array slicing remains first-slice behavior;
-  no Lua interpreter is installed here, so validation is structural.
+  `parse_int` are rejected; byte/array slicing remains first-slice behavior.
 - **Java:** captured locals in expression helpers are passed by value, so
   assigning to an enclosing `mut` local from inside a helper affects only the
   copy; `wrapping_div` defines divide-by-zero as `0`. Other unsupported
@@ -122,8 +126,8 @@ tightened to reject it with a stable code before enabling it:
   the same sanitized stem (e.g. `"a b"` vs `"a_b"`) still share guards/symbols.
 - **WebAssembly:** the runtime GC is explicitly a marker-only stub — no typed
   tracing, root table, or emitted call sites; reliance on allocation/collection
-  is rejected with `NS8001`. External `wat2wasm` validation is unavailable on
-  this host and remains a Tier-1 check.
+  is rejected with `NS8001`. `wat2wasm` validation now runs with wabt 1.0.39;
+  browser/WASI conformance execution remains a Tier-1 check.
 - **Machine code:** multi-function objects are rejected until a symbol table/
   object format exists; AArch64 immediates are limited to 16-bit `MOVZ`/`MOVN`;
   integer policy is documented as unobservable for pure constants.

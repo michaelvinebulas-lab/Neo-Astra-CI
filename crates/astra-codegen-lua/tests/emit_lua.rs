@@ -7,6 +7,7 @@ use astra_codegen_lua::{generate, BackendError, GeneratedLua, IntegerPolicy, Lua
 use astra_core::edition::Edition;
 use astra_core::parser::{parse, parse_with_options, ParseOptions};
 use astra_core::span::Span;
+use std::process::Command;
 
 fn module_from_ast(ast: astra_core::ast::Module, integer_policy: IntegerPolicy) -> LuaModule {
     LuaModule {
@@ -723,4 +724,29 @@ fn local_bindings_cannot_shadow_runtime_or_generated_temporaries() {
     assert_eq!(error.code, "NS8021", "{error:?}");
     let error = reject("fn f() -> i32 { for __astra_match_1 in [1] { println(1) }\nreturn 0 }");
     assert_eq!(error.code, "NS8021", "{error:?}");
+}
+
+#[test]
+fn generated_lua_parses_and_runs_when_interpreter_is_available() {
+    if Command::new("lua").arg("-v").output().is_err() {
+        return; // Lua is optional on this host.
+    }
+    let generated = emit("pub fn main() -> i32 { println(\"hello from lua\"); return 0 }");
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("main.lua");
+    std::fs::write(&path, &generated.source).expect("write generated source");
+    let check = Command::new("luac")
+        .arg("-p")
+        .arg(&path)
+        .output()
+        .expect("run luac");
+    assert!(
+        check.status.success(),
+        "luac rejected generated source: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let run = Command::new("lua").arg(&path).output().expect("run generated Lua");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "generated Lua exited badly: {stdout}");
+    assert!(stdout.contains("hello from lua"), "stdout: {stdout}");
 }
