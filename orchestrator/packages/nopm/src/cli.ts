@@ -309,6 +309,68 @@ async function runLockAsync(options: CliOptions): Promise<number> {
   return 0;
 }
 
+interface ProjectSnapshot {
+  readonly coreFile: ReturnType<typeof findCoreManifest>;
+  readonly originalManifest: string;
+  readonly lockfilePath: string;
+  readonly originalLockfile: string | null;
+  manifestWritten: boolean;
+  lockfileWritten: boolean;
+}
+
+function snapshotProjectState(project: ProjectManifest): ProjectSnapshot {
+  const coreFile = findCoreManifest(project.directory);
+  const lockfilePath = join(project.directory, LOCKFILE_NAME);
+  let originalLockfile: string | null = null;
+  try {
+    originalLockfile = readFileSync(lockfilePath, "utf8");
+  } catch {
+    originalLockfile = null;
+  }
+  return {
+    coreFile,
+    originalManifest: readFileSync(coreFile.path, "utf8"),
+    lockfilePath,
+    originalLockfile,
+    manifestWritten: false,
+    lockfileWritten: false,
+  };
+}
+
+function rollbackProjectState(snapshot: ProjectSnapshot): void {
+  if (snapshot.manifestWritten) {
+    writeFileSync(snapshot.coreFile.path, snapshot.originalManifest, "utf8");
+  }
+  if (snapshot.lockfileWritten) {
+    if (snapshot.originalLockfile === null) {
+      try {
+        rmSync(snapshot.lockfilePath, { force: true });
+      } catch {
+        /* ignore */
+      }
+    } else {
+      writeFileSync(snapshot.lockfilePath, snapshot.originalLockfile, "utf8");
+    }
+  }
+}
+
+async function relockProject(project: ProjectManifest) {
+  const requests = activeRequests(project);
+  const resolved = await collectDescriptors(project, requests);
+  const resolution = resolveForTargets(resolved.requests, resolved.descriptors, project.targets);
+  const toolchain = await resolveProjectToolchain(project);
+  const lockfile = createLockfile({
+    resolution,
+    generatedBy: GENERATED_BY,
+    manifestHash: project.manifestHash,
+    compiler: COMPILER,
+    ffi: project.ffi,
+    toolchain,
+  });
+  writeAtomically(join(project.directory, LOCKFILE_NAME), formatLockfile(lockfile));
+  return lockfile;
+}
+
 async function runAdd(options: CliOptions): Promise<number> {
   const id = options.target;
   if (id === null) {
@@ -384,36 +446,14 @@ async function runAdd(options: CliOptions): Promise<number> {
     return 0;
   }
 
-  const coreFile = findCoreManifest(project.directory);
-  const originalManifest = readFileSync(coreFile.path, "utf8");
-  const lockfilePath = join(project.directory, LOCKFILE_NAME);
-  let originalLockfile: string | null = null;
+  const snapshot = snapshotProjectState(project);
   try {
-    originalLockfile = readFileSync(lockfilePath, "utf8");
-  } catch {
-    originalLockfile = null;
-  }
-  let manifestWritten = false;
-  let lockfileWritten = false;
-  try {
-    await addDependency(coreFile, alias, spec);
-    manifestWritten = true;
+    await addDependency(snapshot.coreFile, alias, spec);
+    snapshot.manifestWritten = true;
 
     const newProject = readProject(options.directory, { requireTargets: false });
-    const requests = newProject.dependencies.map((d) => d.request);
-    const resolved = await collectDescriptors(newProject, requests);
-    const resolution = resolveForTargets(resolved.requests, resolved.descriptors, newProject.targets);
-    const toolchain = await resolveProjectToolchain(newProject);
-    const lockfile = createLockfile({
-      resolution,
-      generatedBy: GENERATED_BY,
-      manifestHash: newProject.manifestHash,
-      compiler: COMPILER,
-      ffi: newProject.ffi,
-      toolchain,
-    });
-    writeAtomically(lockfilePath, formatLockfile(lockfile));
-    lockfileWritten = true;
+    const lockfile = await relockProject(newProject);
+    snapshot.lockfileWritten = true;
 
     await installLockedPackages(newProject.directory, lockfile, { generatedBy: GENERATED_BY });
 
@@ -424,16 +464,7 @@ async function runAdd(options: CliOptions): Promise<number> {
     }
     return 0;
   } catch (error) {
-    if (manifestWritten) {
-      writeFileSync(coreFile.path, originalManifest, "utf8");
-    }
-    if (lockfileWritten) {
-      if (originalLockfile === null) {
-        try { rmSync(lockfilePath, { force: true }); } catch { /* ignore */ }
-      } else {
-        writeFileSync(lockfilePath, originalLockfile, "utf8");
-      }
-    }
+    rollbackProjectState(snapshot);
     throw error;
   }
 }
@@ -463,39 +494,17 @@ async function runRemove(options: CliOptions): Promise<number> {
     return 0;
   }
 
-  const coreFile = findCoreManifest(project.directory);
-  const originalManifest = readFileSync(coreFile.path, "utf8");
-  const lockfilePath = join(project.directory, LOCKFILE_NAME);
-  let originalLockfile: string | null = null;
+  const snapshot = snapshotProjectState(project);
   try {
-    originalLockfile = readFileSync(lockfilePath, "utf8");
-  } catch {
-    originalLockfile = null;
-  }
-  let manifestWritten = false;
-  let lockfileWritten = false;
-  try {
-    const removed = await removeDependency(coreFile, name);
+    const removed = await removeDependency(snapshot.coreFile, name);
     if (!removed) {
       throw new NopmError("NP0014", `Dependency '${name}' is not declared.`, name);
     }
-    manifestWritten = true;
+    snapshot.manifestWritten = true;
 
     const newProject = readProject(options.directory, { requireTargets: false });
-    const requests = newProject.dependencies.map((d) => d.request);
-    const resolved = await collectDescriptors(newProject, requests);
-    const resolution = resolveForTargets(resolved.requests, resolved.descriptors, newProject.targets);
-    const toolchain = await resolveProjectToolchain(newProject);
-    const lockfile = createLockfile({
-      resolution,
-      generatedBy: GENERATED_BY,
-      manifestHash: newProject.manifestHash,
-      compiler: COMPILER,
-      ffi: newProject.ffi,
-      toolchain,
-    });
-    writeAtomically(lockfilePath, formatLockfile(lockfile));
-    lockfileWritten = true;
+    const lockfile = await relockProject(newProject);
+    snapshot.lockfileWritten = true;
 
     await installLockedPackages(newProject.directory, lockfile, { generatedBy: GENERATED_BY });
 
@@ -506,16 +515,7 @@ async function runRemove(options: CliOptions): Promise<number> {
     }
     return 0;
   } catch (error) {
-    if (manifestWritten) {
-      writeFileSync(coreFile.path, originalManifest, "utf8");
-    }
-    if (lockfileWritten) {
-      if (originalLockfile === null) {
-        try { rmSync(lockfilePath, { force: true }); } catch { /* ignore */ }
-      } else {
-        writeFileSync(lockfilePath, originalLockfile, "utf8");
-      }
-    }
+    rollbackProjectState(snapshot);
     throw error;
   }
 }

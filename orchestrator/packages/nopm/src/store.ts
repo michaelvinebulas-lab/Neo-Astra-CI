@@ -102,10 +102,17 @@ async function installPackage(
     } else {
       await downloadAndExtract(entry, storePath, options.fetchImpl ?? fetch);
     }
-    writeFileSync(join(storePath, ".astra-integrity"), hashStorePackage(storePath), "utf8");
+    writeFileSync(
+      join(storePath, ".astra-integrity"),
+      hashPathPackage(storePath, [".astra-integrity"]),
+      "utf8",
+    );
   } else {
     const sidecar = join(storePath, ".astra-integrity");
-    if (!existsSync(sidecar) || readFileSync(sidecar, "utf8") !== hashStorePackage(storePath)) {
+    if (
+      !existsSync(sidecar) ||
+      readFileSync(sidecar, "utf8") !== hashPathPackage(storePath, [".astra-integrity"])
+    ) {
       throw new NopmError(
         "NP0011",
         `Cached package '${entry.id}' failed its content check.`,
@@ -227,27 +234,6 @@ function copyDirectory(source: string, destination: string): void {
       { cause: error },
     );
   }
-}
-
-function hashStorePackage(directory: string): string {
-  const files: string[] = [];
-  const visit = (current: string): void => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const full = join(current, entry.name);
-      if (entry.name === ".astra-integrity") continue;
-      if (entry.isDirectory()) visit(full);
-      else if (entry.isFile()) files.push(full);
-    }
-  };
-  visit(resolve(directory));
-  files.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
-  const hash = createHash("sha256");
-  for (const file of files) {
-    hash.update(relative(directory, file).replaceAll("\\", "/"));
-    hash.update("\0");
-    hash.update(readFileSync(file));
-  }
-  return `sha256:${hash.digest("hex")}`;
 }
 
 function verifyIntegrityBytes(bytes: Buffer, integrity: string): void {

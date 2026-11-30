@@ -437,6 +437,32 @@ function ffiMappingProblems(
   return problems;
 }
 
+function resolveFfiSource(
+  root: string,
+  source: string,
+  manifest: ManifestDocument,
+  cwd: string,
+  kind: "source" | "bridge",
+): string {
+  const sourcePath = resolve(root, source);
+  const realRoot = realpathSync(root);
+  const realSource = realpathSync(sourcePath);
+  const sourceRelative = relative(realRoot, realSource);
+  if (
+    lstatSync(sourcePath).isSymbolicLink() ||
+    sourceRelative === ".." ||
+    sourceRelative.startsWith(`..${sep}`) ||
+    isAbsolute(sourceRelative)
+  ) {
+    throw new CliError(
+      "NS7007",
+      `FFI ${kind} '${source}' does not resolve inside the project.`,
+      displayPath(manifest.file.path, cwd),
+    );
+  }
+  return realSource;
+}
+
 function sourceCheckTarget(buildData: Record<string, unknown>): string {
   const build = isRecord(buildData["build"]) ? buildData["build"] : {};
   const target = typeof build["defaultTarget"] === "string" ? build["defaultTarget"] : "js";
@@ -477,14 +503,7 @@ function checkSourceProject(
       : "native";
   const modeValue = (isRecord(buildData["build"]) ? buildData["build"] : {})["defaultMode"];
   const mode = isMode(modeValue) ? modeValue : undefined;
-  const shapeProblems = policyShapeProblems(buildData);
-  if (shapeProblems.length > 0) {
-    throw new CliError(
-      "NS9012",
-      shapeProblems.join("; "),
-      displayPath(manifest.file.path, cwd),
-    );
-  }
+  assertPolicyShape(buildData, manifest, cwd);
   const math = isRecord(buildData["math"]) ? buildData["math"] : {};
   const policyValue = math["integers"];
   if (policyValue !== undefined && !isIntegerPolicy(policyValue)) {
@@ -1206,6 +1225,17 @@ function policyShapeProblems(buildData: Record<string, unknown>): readonly strin
     }
   }
   return problems;
+}
+
+function assertPolicyShape(
+  buildData: Record<string, unknown>,
+  manifest: ManifestDocument,
+  cwd: string,
+): void {
+  const problems = policyShapeProblems(buildData);
+  if (problems.length > 0) {
+    throw new CliError("NS9012", problems.join("; "), displayPath(manifest.file.path, cwd));
+  }
 }
 
 function policyMetadata(buildData: Record<string, unknown>): {
@@ -2501,14 +2531,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
       );
     }
 
-    const shapeProblems = policyShapeProblems(buildData);
-    if (shapeProblems.length > 0) {
-      throw new CliError(
-        "NS9012",
-        shapeProblems.join("; "),
-        displayPath(manifest.file.path, cwd),
-      );
-    }
+    assertPolicyShape(buildData, manifest, cwd);
     const math = isRecord(buildData["math"]) ? buildData["math"] : {};
     const policyValue = math["integers"];
     if (policyValue !== undefined && !isIntegerPolicy(policyValue)) {
@@ -2731,22 +2754,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
             if (!isRecord(native)) continue;
             const source = native["source"];
             if (typeof source !== "string" || source.length === 0) continue;
-            const sourcePath = resolve(root, source);
-            const realRoot = realpathSync(root);
-            const realSource = realpathSync(sourcePath);
-            const sourceRelative = relative(realRoot, realSource);
-            if (
-              lstatSync(sourcePath).isSymbolicLink() ||
-              sourceRelative === ".." ||
-              sourceRelative.startsWith(`..${sep}`) ||
-              isAbsolute(sourceRelative)
-            ) {
-              throw new CliError(
-                "NS7007",
-                `FFI source '${source}' does not resolve inside the project.`,
-                displayPath(manifest.file.path, cwd),
-              );
-            }
+            const realSource = resolveFfiSource(root, source, manifest, cwd, "source");
             const copied = resolve(outDir, basename(realSource));
             copyFileSync(realSource, copied);
             if (copied.toLowerCase().endsWith(".cpp")) scriptPaths.push(copied);
@@ -3287,22 +3295,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
           if (!isRecord(targetMapping)) continue;
           const source = targetMapping["source"];
           if (typeof source !== "string" || source.length === 0) continue;
-          const sourcePath = resolve(root, source);
-          const realRoot = realpathSync(root);
-          const realSource = realpathSync(sourcePath);
-          const sourceRelative = relative(realRoot, realSource);
-          if (
-            lstatSync(sourcePath).isSymbolicLink() ||
-            sourceRelative === ".." ||
-            sourceRelative.startsWith(`..${sep}`) ||
-            isAbsolute(sourceRelative)
-          ) {
-            throw new CliError(
-              "NS7007",
-              `FFI bridge '${source}' does not resolve inside the project.`,
-              displayPath(manifest.file.path, cwd),
-            );
-          }
+          const realSource = resolveFfiSource(root, source, manifest, cwd, "bridge");
           const bridgeText = readFileSync(realSource, "utf8");
           const missing = foreignFunctions.filter(
             (name) =>
