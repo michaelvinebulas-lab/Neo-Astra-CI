@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
-use astra_capabilities::infer_module_mode_named;
+use astra_capabilities::{ModeInference, infer_module_mode_named};
 use astra_compiler_api::{
     API_VERSION, CompileRequest, CompilerApi, FrontendCompiler, IntegerPolicy, ProjectCheckRequest,
     ProjectSourceUnit, SourceUnit, StringModel,
@@ -1673,19 +1673,68 @@ fn format_one(path: &str, text: &str, edition: Edition) -> (Option<String>, Vec<
     }
 }
 
+fn load_project_entry(dir: &str, json: bool) -> Result<(String, String, Edition), ExitCode> {
+    let entry = resolve_project_entry(dir).map_err(|error| emit_manifest_error(&error, json))?;
+    let text = read_file(&entry)?;
+    let edition = edition_for_path(&entry).map_err(|error| emit_manifest_error(&error, json))?;
+    Ok((entry, text, edition))
+}
+
+fn emit_explain_success(inference: &ModeInference, json: bool) -> ExitCode {
+    if json {
+        let inference_value = serde_json::to_value(inference).unwrap_or_default();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&NativeExplainResponse {
+                api_version: API_VERSION.to_owned(),
+                ok: true,
+                inference: Some(inference_value),
+                explanation: Some(inference.explain()),
+                diagnostics: Vec::new(),
+            })
+            .unwrap_or_default()
+        );
+    } else {
+        println!("{}", inference.explain());
+    }
+    if inference.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn emit_explain_failure(
+    diagnostics: &[Diagnostic],
+    display: &str,
+    text: &str,
+    json: bool,
+) -> ExitCode {
+    print_core_diagnostics(diagnostics, display, text);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&NativeExplainResponse {
+                api_version: API_VERSION.to_owned(),
+                ok: false,
+                inference: None,
+                explanation: None,
+                diagnostics: diagnostics
+                    .iter()
+                    .map(|diagnostic| serde_json::json!(diagnostic.to_string()))
+                    .collect(),
+            })
+            .unwrap_or_default()
+        );
+    }
+    ExitCode::FAILURE
+}
+
 // ---------- ast ----------
 fn cmd_ast_dir(dir: &str, json: bool) -> ExitCode {
-    let entry = match resolve_project_entry(dir) {
-        Ok(entry) => entry,
-        Err(error) => return emit_manifest_error(&error, json),
-    };
-    let text = match read_file(&entry) {
-        Ok(text) => text,
+    let (entry, text, edition) = match load_project_entry(dir, json) {
+        Ok(parts) => parts,
         Err(code) => return code,
-    };
-    let edition = match edition_for_path(&entry) {
-        Ok(edition) => edition,
-        Err(error) => return emit_manifest_error(&error, json),
     };
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
@@ -1781,63 +1830,16 @@ fn cmd_ast(args: &[String]) -> ExitCode {
 
 // ---------- explain ----------
 fn cmd_explain_dir(dir: &str, json: bool, _mode: Option<Mode>, _target: &str) -> ExitCode {
-    let entry = match resolve_project_entry(dir) {
-        Ok(entry) => entry,
-        Err(error) => return emit_manifest_error(&error, json),
-    };
-    let text = match read_file(&entry) {
-        Ok(text) => text,
+    let (entry, text, edition) = match load_project_entry(dir, json) {
+        Ok(parts) => parts,
         Err(code) => return code,
-    };
-    let edition = match edition_for_path(&entry) {
-        Ok(edition) => edition,
-        Err(error) => return emit_manifest_error(&error, json),
     };
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
             let inference = infer_module_mode_named(&module, display_path(&entry));
-            if json {
-                let inference_value = serde_json::to_value(&inference).unwrap_or_default();
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: true,
-                        inference: Some(inference_value),
-                        explanation: Some(inference.explain()),
-                        diagnostics: Vec::new(),
-                    })
-                    .unwrap_or_default()
-                );
-            } else {
-                println!("{}", inference.explain());
-            }
-            if inference.is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            emit_explain_success(&inference, json)
         }
-        Err(diagnostics) => {
-            print_core_diagnostics(&diagnostics, &display_path(&entry), &text);
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: false,
-                        inference: None,
-                        explanation: None,
-                        diagnostics: diagnostics
-                            .iter()
-                            .map(|diagnostic| serde_json::json!(diagnostic.to_string()))
-                            .collect(),
-                    })
-                    .unwrap_or_default()
-                );
-            }
-            ExitCode::FAILURE
-        }
+        Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&entry), &text, json),
     }
 }
 fn is_error_code(value: &str) -> bool {
@@ -1883,48 +1885,9 @@ fn cmd_explain(args: &[String]) -> ExitCode {
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
             let inference = infer_module_mode_named(&module, display_path(&file));
-            let inference_value = serde_json::to_value(&inference).unwrap_or_default();
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: true,
-                        inference: Some(inference_value),
-                        explanation: Some(inference.explain()),
-                        diagnostics: Vec::new(),
-                    })
-                    .unwrap_or_default()
-                );
-            } else {
-                println!("{}", inference.explain());
-            }
-            if inference.is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            emit_explain_success(&inference, json)
         }
-        Err(diagnostics) => {
-            print_core_diagnostics(&diagnostics, &display_path(&file), &text);
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: false,
-                        inference: None,
-                        explanation: None,
-                        diagnostics: diagnostics
-                            .iter()
-                            .map(|d| serde_json::json!(d.to_string()))
-                            .collect(),
-                    })
-                    .unwrap_or_default()
-                );
-            }
-            ExitCode::FAILURE
-        }
+        Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&file), &text, json),
     }
 }
 #[cfg(test)]
