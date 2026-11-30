@@ -15,7 +15,7 @@ The project follows semantic versioning, and every package moves together:
 - **Major** (`2.0.0`) - only for a change that makes older projects or older
   generated output incompatible.
 
-The published line is **1.0.1**. The native CLI/NoPM replacement is released.
+The published line is **1.3.0**. The native CLI/NoPM replacement is released.
 Future releases move in lockstep; every entry below names the version it lands
 in, and nothing is scheduled beyond what is written.
 
@@ -133,14 +133,14 @@ new edition gate or an additive release.
 
 ### 1.3.0 - Vision pillars
 
-- One release per founding pillar until each has an executable proof. Work is
-  tracked in [`Report/Pillars/`](Report/Pillars/README.md), one file per pillar
-  with a stable code (`PV-01` … `PV-09`).
-- `PV-01` was proven during `1.2.0`; `PV-02` through `PV-05` are proven in the
-  `1.3.0` cycle. The remaining pillars are taken in code order: `PV-06` FFI,
-  `PV-07` NoPM, `PV-08` Nova parity, and `PV-09` explainability.
+- All remaining founding pillars land in this single release. Work is tracked
+  in [`Report/Pillars/`](Report/Pillars/README.md), one file per pillar with a
+  stable code (`PV-01` … `PV-09`).
+- `PV-01` was proven during `1.2.0`; `PV-02` through `PV-09` are proven and
+  released in `1.3.0` (public PR #13, tag `v1.3.0`). All eight gates run under
+  `npm run verify`.
 - A pillar is closed only when its proof program passes on every target its
-  promise names; gaps go into `Docs/todo.md` under the pillar code.
+  promise names; bounded gaps go into `Docs/todo.md` under the pillar code.
 
 ### 1.4.0 - More language surfaces (next objective after 1.3)
 

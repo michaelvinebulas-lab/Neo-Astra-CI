@@ -119,8 +119,21 @@ divergence, so it can run in CI or by hand:
   build metadata snapshots, explicit traps/rejections, and an unchanged mode tree.
 - `node conformance/vision/run-pv04.mjs` — managed/manual parity on native, JS/TS
   `NS8003` rejection, GC-stress output diff, and the `NS6002` boundary.
-- `node conformance/vision/run-pv05.mjs` — scoped-task/channel parity, a browser-like
+- `node conformance/vision/run-pv05.mjs` - scoped-task/channel parity, a browser-like
   Web Worker run, `NS4019` rejection, and explicit native `NS8001` rejection.
+- `node conformance/vision/run-pv06.mjs` - one foreign declaration on native C ABI
+  and JS/TS ESM bindings, `NS7007`/`NS7008` rejection, and explicit fallible mapping.
+- `node conformance/vision/run-pv07.mjs` - deterministic NoPM locks, target-scoped
+  path packages, integrity/lifecycle/graph enforcement, and a path round-trip.
+- `node conformance/vision/run-pv08.mjs` - Nova stdout and diagnostic-set parity for
+  the fixed parse/type/mode fixtures, plus inferred-mode agreement.
+- `node conformance/vision/run-pv09.mjs` - JSON snapshots, native/Wasm AST determinism,
+  formatter idempotence, canonical/migrate agreement, and LSP/CLI diagnostic parity.
+
+Caveats: `PV-07` uses the TypeScript NoPM CLI and path sources only; `PV-08`
+compares diagnostic sets (line/column, not byte spans) and Nova exposes no reason
+tree; `PV-09` compares diagnostic code and message and verifies LSP packaging
+from release scripts. All bounded gaps are listed in `Docs/todo.md`.
 
 ## Negative cases
 

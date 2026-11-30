@@ -1,6 +1,6 @@
 # PV-03 evidence report
 
-Generated: 2026-11-30T10:59:52.807Z
+Generated: 2026-11-30T12:50:41.010Z
 Source: `conformance/vision/pv03-policy.ns` (identical bytes in all three projects).
 Manifests: `conformance/vision/pv03/{a,b,c}/`.
 Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).

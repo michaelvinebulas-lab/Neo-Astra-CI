@@ -4,10 +4,10 @@ Single source of truth for project status, the queue, and decisions.
 Everything else is either normative (the spec), operational (the work order),
 or frozen history (`Docs/archive/`).
 
-**Last updated:** 2026-11-29
-**Phase:** `1.3.0` pillar work is active: `PV-01` through `PV-05` are proven; `1.2.0` remains the current published release.
-**Master:** private `master` at the `1.2.0` release bump, pushed to `ci`; public `master` at `6671392` (PR #12), tag `v1.2.0` at `6671392`. Release run `46175573248` is green on Windows, macOS, and Linux; GitHub release has three archives plus `.sha256` sidecars, and all four npm packages are at `1.2.0` with SLSA provenance. Playground repo `luminousvalentine-cell/Neo-Astra-Playground` is at `97a8e0b` with tag `v1.2.0`; Pages is live.
-**Blockers:** `1.0.0` still lacks provenance and reports `immutable: false`. The exposed `1.0.0` npm token has been revoked; the principal confirmed the existing npm trusted publishers are still valid for this release.
+**Last updated:** 2026-11-30
+**Phase:** `1.3.0` released. `PV-01` was proven in `1.2.0`; `PV-02` through `PV-09` are proven and released in `1.3.0`.
+**Master:** private `master` at `d9b2ca6`, pushed to `ci`; public `master` at `f5f21a9` (PR #13), tag `v1.3.0` at `f5f21a9`. Release run `46419023915` is green on Windows, macOS, and Linux; GitHub release has three archives plus `.sha256` sidecars, and all four npm packages are at `1.3.0` with SLSA provenance. Playground repo `luminousvalentine-cell/Neo-Astra-Playground` is at `2b41ad0` (PR #9 merged, SonarCloud green) with tag `v1.2.0`; Pages is live.
+**Blockers:** none for `1.3.0`. Historical `1.0.0` provenance/immutability issues remain log history, not current blockers. Bounded pillar caveats are recorded in `Docs/todo.md`.
 
 ---
 

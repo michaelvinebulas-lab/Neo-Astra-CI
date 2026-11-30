@@ -1,11 +1,11 @@
 # Neo Astra context handoff
 
-**Snapshot:** 2026-11-29
+**Snapshot:** 2026-11-30
 **Working copy:** `C:\Projects\Neo Astra`
-**Branch:** private `master` at the PV-03 proof (pushed to `ci` = `michaelvinebulas-lab/Neo-Astra-CI`); public `master` is `6671392` (PR #12)
-**Published release:** `1.2.0` (tag `v1.2.0` -> public `6671392`)
-**Next release:** `1.3.0` - vision pillars (`Docs/Report/Pillars/`); high mode moves to `1.4.0`
-**Current state:** `1.3.0` pillar work is active. `PV-01` through `PV-05` are proven. `PV-05` now includes JS Web Worker codegen for capture-free spawn bodies with a browser-like harness, native/JS task parity, `NS4019` detached-handle rejection, and explicit native `NS8001` rejection of postfix `!` in spawn bodies. Its driver is in `npm run verify`. `1.2.0` remains the published release; playground `v1.2.0` is live. Next pillar: `PV-06` (polymorphic FFI).
+**Branch:** private `master` at `d9b2ca6` (pushed to `ci` = `michaelvinebulas-lab/Neo-Astra-CI`); public `master` is `f5f21a9` (PR #13)
+**Published release:** `1.3.0` (tag `v1.3.0` -> public `f5f21a9`)
+**Next release:** `1.4.0` - more language surfaces; high-level mode is `1.6.0`
+**Current state:** `1.3.0` is released. `PV-01` was proven in `1.2.0`; `PV-02` through `PV-09` are proven and their drivers are wired into `npm run verify`. The sanitized public source merged as PR #13 with tag `v1.3.0`; release run `46419023915` is green and all four npm packages are at `1.3.0` with SLSA provenance. Public playground PR #9 merged at `2b41ad0` with SonarCloud green. Bounded pillar caveats remain in `Docs/todo.md`.
 
 This file is a handoff snapshot, not a normative spec. Read the linked documents
 for detail. Update this file when the working state changes materially.
