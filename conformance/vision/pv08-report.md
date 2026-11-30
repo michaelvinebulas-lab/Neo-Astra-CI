@@ -1,6 +1,6 @@
 # PV-08 evidence report
 
-Generated: 2026-11-30T10:22:35.808Z
+Generated: 2026-11-30T11:01:25.462Z
 Sources: `conformance/vision/pv01-contract.ns`, `pv08-{parse,type,mode,web}.ns`.
 
 ## Gate

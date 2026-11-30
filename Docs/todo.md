@@ -493,8 +493,9 @@ that remain honest caveats on the broader pillar promises; they are not hidden.
       packaging is verified from release scripts, not a built artifact.
 - [ ] Run the PV-01 parity check from a real browser playground worker
       (PLAY-001; 1.2.0 used the Wasm bridge plus shared codegen).
-- [ ] Public playground PR #9 is still blocked by the SonarCloud duplication
-      gate; keep it open until the public checks are green.
+- [x] Public playground PR #9 passed both build and SonarCloud duplication
+      checks and merged at `2b41ad0`; the shared NoPM JSON fetch helper removed
+      the duplicated adapter block.
 
 ## 1.4.0 - more language surfaces (next objective after 1.3)
 

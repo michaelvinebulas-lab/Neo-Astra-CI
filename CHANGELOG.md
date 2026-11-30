@@ -21,6 +21,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mark-sweep GC, and a first-party machine-code backend with an SSA-like IR,
   verifier, and exact x86-64/aarch64 object bytes for the constant-return slice.
 
+## [1.3.0] - 2026-11-30
+
+### Added
+- Conformance proofs and drivers for vision pillars `PV-06` through `PV-09`:
+  polymorphic FFI, NoPM path/gateway-free flows, Nova parity, and explainability.
+  All eight vision gates are now wired into `npm run verify`.
+
+### Fixed
+- FFI validation now checks the active build target in both `check` and `build`,
+  refuses symlinked bridge/source escapes, validates ESM exports, and emits
+  TypeScript declarations for ESM bridges.
+- NoPM lockfiles hash both manifests, verify path-package bytes and cached
+  content, enforce lifecycle/graph policy on `install --locked`, filter
+  unselected targets before resolution, and use stable locale-independent sorts.
+- LSP diagnostics are deduplicated, use standards-compliant URIs, and carry the
+  hint text; `explain --mode` honors an explicit mode and reports conflicts.
+- Stale build outputs are removed before writing generated artifacts.
+
 ## [1.2.0] - 2026-11-28
 
 ### Added

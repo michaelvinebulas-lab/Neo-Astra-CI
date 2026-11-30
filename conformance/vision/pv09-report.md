@@ -1,6 +1,6 @@
 # PV-09 evidence report
 
-Generated: 2026-11-30T10:22:45.712Z
+Generated: 2026-11-30T11:01:37.138Z
 Snapshots: `conformance/vision/pv09/{check,ast,explain}.json`.
 
 ## Gate
