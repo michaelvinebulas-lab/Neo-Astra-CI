@@ -490,53 +490,56 @@ fn resolve_project_specifier(
 }
 
 fn print_help() {
-    println!("Neo Astra compiler");
-    println!();
-    println!("Usage:");
-    println!("  astra <command> [options]");
-    println!();
-    println!("Commands:");
-    println!("  check [dir] [--json]   Discover, validate, and check the project");
-    println!("  doctor [dir] [--json]  Resolve and print the toolchain ladder");
-    println!("  build [dir]            Build the configured target");
-    println!("  fmt [path] [--check]   Format .ns source and core.json/core.toml");
-    println!("  migrate [path]         Rewrite v0.1 source to canonical edition 0.2");
-    println!("                           (--check, --dry-run, --json, --change-edition)");
-    println!("  ast [path]             Print the parsed AST of a file or the project entry");
-    println!("  explain [path]         Explain mode/capability inference for a file or entry");
-    println!();
-    println!("Environment:");
-    println!("  ASTRA_CC               Override the C compiler (path or command)");
-    println!();
-    println!("Options:");
-    println!("  -h, --help             Show this help");
-    println!("  -v, --version          Show the CLI version");
-    println!();
-    println!("build options:");
-    println!("  --target <name>        Select a target from the manifest");
-    println!("  --emit <kind>          Artifact kind: executable, staticlib, or cdylib");
-    println!("  --compiler <path>      Use a specific astra-compiler binary");
-    println!("  --json                 Print a machine-readable build report");
-    println!("  --no-download          Do not fetch a missing pinned C toolchain");
-    println!();
-    println!("doctor options:");
-    println!("  --json                 Print a machine-readable diagnosis");
-    println!("  --no-download          Do not fetch a missing pinned C toolchain");
-    println!();
-    println!("fmt options:");
-    println!("  --check                Report formatting differences without writing");
-    println!("  --json                 Print a machine-readable report");
-    println!("  --compiler <path>      Use a specific astra-compiler binary");
-    println!();
-    println!("ast/explain options:");
-    println!("  --json                 Print the full compiler response");
-    println!("  --compiler <path>      Use a specific astra-compiler binary");
-    println!("  --mode <mode>          core, app, web, or system (default: inferred)");
-    println!("  --target <name>        Compiler target hint (default: js)");
-    println!();
-    println!("Exit codes:");
-    println!("  0  success");
-    println!("  1  invalid input, project error, or build/codegen failure");
+    const HELP: &str = "\
+Neo Astra compiler
+
+Usage:
+  astra <command> [options]
+
+Commands:
+  check [dir] [--json]   Discover, validate, and check the project
+  doctor [dir] [--json]  Resolve and print the toolchain ladder
+  build [dir]            Build the configured target
+  fmt [path] [--check]   Format .ns source and core.json/core.toml
+  migrate [path]         Rewrite v0.1 source to canonical edition 0.2
+                           (--check, --dry-run, --json, --change-edition)
+  ast [path]             Print the parsed AST of a file or the project entry
+  explain [path]         Explain mode/capability inference for a file or entry
+
+Environment:
+  ASTRA_CC               Override the C compiler (path or command)
+
+Options:
+  -h, --help             Show this help
+  -v, --version          Show the CLI version
+
+build options:
+  --target <name>        Select a target from the manifest
+  --emit <kind>          Artifact kind: executable, staticlib, or cdylib
+  --compiler <path>      Use a specific astra-compiler binary
+  --json                 Print a machine-readable build report
+  --no-download          Do not fetch a missing pinned C toolchain
+
+doctor options:
+  --json                 Print a machine-readable diagnosis
+  --no-download          Do not fetch a missing pinned C toolchain
+
+fmt options:
+  --check                Report formatting differences without writing
+  --json                 Print a machine-readable report
+  --compiler <path>      Use a specific astra-compiler binary
+
+ast/explain options:
+  --json                 Print the full compiler response
+  --compiler <path>      Use a specific astra-compiler binary
+  --mode <mode>          core, app, web, or system (default: inferred)
+  --target <name>        Compiler target hint (default: js)
+
+Exit codes:
+  0  success
+  1  invalid input, project error, or build/codegen failure
+";
+    print!("{}", HELP);
 }
 
 fn read_file(path: &str) -> Result<String, ExitCode> {
