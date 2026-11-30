@@ -127,6 +127,7 @@ impl ProjectSnapshot {
             mode: None,
             integer_policy: Default::default(),
             strings_model: Default::default(),
+            ffi: Default::default(),
         });
 
         let mut modules = BTreeMap::new();
@@ -175,6 +176,7 @@ impl ProjectSnapshot {
                 mode: None,
                 integer_policy: Default::default(),
                 strings_model: Default::default(),
+                ffi: Default::default(),
             });
             module.ir = response.ir;
         }
@@ -218,6 +220,7 @@ impl ProjectSnapshot {
             mode: None,
             integer_policy: Default::default(),
             strings_model: Default::default(),
+            ffi: Default::default(),
         });
 
         let mut modules = BTreeMap::new();

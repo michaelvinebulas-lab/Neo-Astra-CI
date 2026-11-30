@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import {
   basename,
   dirname,
@@ -103,6 +103,8 @@ Exit codes:
 `;
 
 type CliErrorCode =
+  | "NS7007"
+  | "NS7008"
   | "NS8001"
   | "NS8002"
   | "NS8003"
@@ -436,9 +438,8 @@ function ffiMappingProblems(
 }
 
 function sourceCheckTarget(buildData: Record<string, unknown>): string {
-  const target = typeof buildData["defaultTarget"] === "string"
-    ? buildData["defaultTarget"]
-    : "js";
+  const build = isRecord(buildData["build"]) ? buildData["build"] : {};
+  const target = typeof build["defaultTarget"] === "string" ? build["defaultTarget"] : "js";
   if (target === "native" || target === "c") {
     return "c";
   }
@@ -469,12 +470,21 @@ function checkSourceProject(
 
   const client = new CompilerClient({ cwd: root });
   const target = sourceCheckTarget(buildData);
-  const activeTarget =
-    typeof buildData["defaultTarget"] === "string"
-      ? buildData["defaultTarget"]
+  const activeTarget = sourceCheckTarget(buildData);
+  const declaredTarget =
+    typeof (isRecord(buildData["build"]) ? buildData["build"] : {})["defaultTarget"] === "string"
+      ? (buildData["build"] as Record<string, unknown>)["defaultTarget"] as string
       : "native";
-  const modeValue = buildData["defaultMode"];
+  const modeValue = (isRecord(buildData["build"]) ? buildData["build"] : {})["defaultMode"];
   const mode = isMode(modeValue) ? modeValue : undefined;
+  const shapeProblems = policyShapeProblems(buildData);
+  if (shapeProblems.length > 0) {
+    throw new CliError(
+      "NS9012",
+      shapeProblems.join("; "),
+      displayPath(manifest.file.path, cwd),
+    );
+  }
   const math = isRecord(buildData["math"]) ? buildData["math"] : {};
   const policyValue = math["integers"];
   if (policyValue !== undefined && !isIntegerPolicy(policyValue)) {
@@ -512,6 +522,7 @@ function checkSourceProject(
     ...(mode === undefined ? {} : { mode }),
     ...(integerPolicy === undefined ? {} : { integerPolicy }),
     ...(stringsModel === undefined ? {} : { stringsModel }),
+    ...(isRecord(manifest.data["ffi"]) ? { ffi: manifest.data["ffi"] } : {}),
   });
 
   for (const module of checked.modules) {
@@ -565,7 +576,7 @@ function checkSourceProject(
         declaration.name,
         mapping,
         declaration.kind === "foreign",
-        activeTarget,
+        declaredTarget,
       );
       for (const problem of problems) {
         diagnostics.push(
@@ -1170,6 +1181,31 @@ function isIntegerPolicy(
 
 function isStringModel(value: unknown): value is "utf8" | "native" {
   return value === "utf8" || value === "native";
+}
+
+function policyShapeProblems(buildData: Record<string, unknown>): readonly string[] {
+  const problems: string[] = [];
+  for (const [section, allowed] of [
+    ["math", "integers"],
+    ["strings", "model"],
+  ] as const) {
+    const value = buildData[section];
+    if (value === undefined) continue;
+    if (!isRecord(value)) {
+      problems.push(`'${section}' must be an object.`);
+      continue;
+    }
+    for (const key of Object.keys(value)) {
+      if (key !== allowed) problems.push(`Unknown ${section} key '${key}'.`);
+    }
+  }
+  const targets = isRecord(buildData["targets"]) ? buildData["targets"] : {};
+  for (const [name, target] of Object.entries(targets)) {
+    if (isRecord(target) && (target["math"] !== undefined || target["strings"] !== undefined)) {
+      problems.push(`Target '${name}' cannot declare semantic policies.`);
+    }
+  }
+  return problems;
 }
 
 function policyMetadata(buildData: Record<string, unknown>): {
@@ -2465,6 +2501,14 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
       );
     }
 
+    const shapeProblems = policyShapeProblems(buildData);
+    if (shapeProblems.length > 0) {
+      throw new CliError(
+        "NS9012",
+        shapeProblems.join("; "),
+        displayPath(manifest.file.path, cwd),
+      );
+    }
     const math = isRecord(buildData["math"]) ? buildData["math"] : {};
     const policyValue = math["integers"];
     if (policyValue !== undefined && !isIntegerPolicy(policyValue)) {
@@ -2493,10 +2537,55 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
     });
     const compilerTarget =
       backend === "c" || backend === "native" ? "c" : backend === "ts" ? "ts" : "js";
+    const rawFfi = isRecord(manifest.data["ffi"]) ? manifest.data["ffi"] : undefined;
+    const foreignNames = [
+      ...new Set(
+        projectSources.flatMap((module) =>
+          [...module.text.matchAll(/foreign\s+module\s+([A-Za-z_][\w]*)/g)].map(
+            (match) => match[1] ?? "",
+          ),
+        ),
+      ),
+    ];
+    const foreignFunctions = [
+      ...new Set(
+        projectSources.flatMap((module) =>
+          [...module.text.matchAll(/foreign\s+module\s+[A-Za-z_][\w]*\s*\{([\s\S]*?)\}/g)].flatMap(
+            (block) =>
+              [...String(block[1]).matchAll(/\bfn\s+([A-Za-z_][\w]*)/g)].map(
+                (match) => match[1] ?? "",
+              ),
+          ),
+        ),
+      ),
+    ];
+    if (rawFfi !== undefined) {
+      const problems = foreignNames.flatMap((name) =>
+        ffiMappingProblems(name, rawFfi[name], true, targetName),
+      );
+      if (problems.length > 0) {
+        throw new CliError(
+          "NS7007",
+          problems.map((problem) => problem.message).join("; "),
+          displayPath(manifest.file.path, cwd),
+        );
+      }
+    }
+    const activeFfi = rawFfi
+      ? Object.fromEntries(
+          Object.entries(rawFfi).map(([name, mapping]) => [
+            name,
+            isRecord(mapping) && isRecord(mapping[targetName])
+              ? { ...mapping, active: mapping[targetName] }
+              : mapping,
+          ]),
+        )
+      : undefined;
     const sharedParams = {
       ...(modeValue === undefined ? {} : { mode: modeValue }),
       ...(policyValue === undefined ? {} : { integerPolicy: policyValue }),
       ...(stringModelValue === undefined ? {} : { stringsModel: stringModelValue }),
+      ...(activeFfi === undefined ? {} : { ffi: activeFfi }),
     };
 
     if (compilerTarget === "c") {
@@ -2612,6 +2701,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
       const scriptPaths: string[] = [];
       const headerPaths: string[] = [];
       try {
+        rmSync(outDir, { recursive: true, force: true });
         mkdirSync(outDir, { recursive: true });
         // Write every translation unit, header, host shim, and script source.
         // The entry module's translation unit is the link root for native.
@@ -2630,7 +2720,41 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
             headerPaths.push(filePath);
           }
         }
+        // Bring manifest-mapped native C sources into the link set. The C
+        // emitter declares `astra_ffi_<module>_<fn>` externs for each foreign
+        // function; these sources define them.
+        const ffi = isRecord(manifest.data["ffi"]) ? manifest.data["ffi"] : undefined;
+        if (isRecord(ffi)) {
+          for (const mapping of Object.values(ffi)) {
+            if (!isRecord(mapping)) continue;
+            const native = mapping["native"];
+            if (!isRecord(native)) continue;
+            const source = native["source"];
+            if (typeof source !== "string" || source.length === 0) continue;
+            const sourcePath = resolve(root, source);
+            const realRoot = realpathSync(root);
+            const realSource = realpathSync(sourcePath);
+            const sourceRelative = relative(realRoot, realSource);
+            if (
+              lstatSync(sourcePath).isSymbolicLink() ||
+              sourceRelative === ".." ||
+              sourceRelative.startsWith(`..${sep}`) ||
+              isAbsolute(sourceRelative)
+            ) {
+              throw new CliError(
+                "NS7007",
+                `FFI source '${source}' does not resolve inside the project.`,
+                displayPath(manifest.file.path, cwd),
+              );
+            }
+            const copied = resolve(outDir, basename(realSource));
+            copyFileSync(realSource, copied);
+            if (copied.toLowerCase().endsWith(".cpp")) scriptPaths.push(copied);
+            else cSourcePaths.push(copied);
+          }
+        }
       } catch (error) {
+        if (error instanceof CliError) throw error;
         throw new CliError(
           "NS9014",
           `Unable to write generated C artifacts: ${errorMessage(error)}`,
@@ -3073,6 +3197,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
     }
 
     try {
+      rmSync(outDir, { recursive: true, force: true });
       for (const entry of generatedModules) {
         mkdirSync(dirname(entry.outputPath), { recursive: true });
         const mapName = `${basename(entry.outputPath)}.map`;
@@ -3152,11 +3277,63 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
           }
         }
       }
+      // Copy target-mapped ESM bridges into a dedicated ffi/ tree so emitted
+      // relative imports resolve without exposing private source paths and
+      // multiple bridges cannot overwrite each other.
+      if (activeFfi !== undefined) {
+        for (const [moduleName, mapping] of Object.entries(activeFfi)) {
+          if (!isRecord(mapping)) continue;
+          const targetMapping = isRecord(mapping[targetName]) ? mapping[targetName] : mapping["active"];
+          if (!isRecord(targetMapping)) continue;
+          const source = targetMapping["source"];
+          if (typeof source !== "string" || source.length === 0) continue;
+          const sourcePath = resolve(root, source);
+          const realRoot = realpathSync(root);
+          const realSource = realpathSync(sourcePath);
+          const sourceRelative = relative(realRoot, realSource);
+          if (
+            lstatSync(sourcePath).isSymbolicLink() ||
+            sourceRelative === ".." ||
+            sourceRelative.startsWith(`..${sep}`) ||
+            isAbsolute(sourceRelative)
+          ) {
+            throw new CliError(
+              "NS7007",
+              `FFI bridge '${source}' does not resolve inside the project.`,
+              displayPath(manifest.file.path, cwd),
+            );
+          }
+          const bridgeText = readFileSync(realSource, "utf8");
+          const missing = foreignFunctions.filter(
+            (name) =>
+              !new RegExp(`export\\s+(?:function|const|class|let|var)\\s+${name}\\b|export\\s*\\{[^}]*\\b${name}\\b`, "u").test(bridgeText),
+          );
+          if (missing.length > 0) {
+            throw new CliError(
+              "NS7008",
+              `FFI bridge '${source}' does not export ${missing.join(", ")}.`,
+              displayPath(manifest.file.path, cwd),
+            );
+          }
+          const encoded = moduleName.replace(/\.ns$/iu, "").replace(/[\\/]/g, "_");
+          const destinationDir = join(outDir, "ffi", encoded);
+          mkdirSync(destinationDir, { recursive: true });
+          const destination = join(destinationDir, basename(realSource));
+          copyFileSync(realSource, destination);
+          if (compilerTarget === "ts") {
+            const declarations = foreignFunctions
+              .map((name) => `export declare function ${name}(...args: any[]): any;`)
+              .join("\n");
+            writeFileSync(destination.replace(/\.(js|mjs)$/iu, "") + ".d.ts", `${declarations}\n`, "utf8");
+          }
+        }
+      }
       const packagePath = join(outDir, "package.json");
       if (!existsSync(packagePath)) {
         writeFileSync(packagePath, '{ "type": "module" }\n', "utf8");
       }
     } catch (error) {
+      if (error instanceof CliError) throw error;
       throw new CliError(
         "NS9014",
         `Unable to write the generated module: ${errorMessage(error)}`,

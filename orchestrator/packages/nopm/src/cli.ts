@@ -14,7 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { ManifestError } from "@neo-astra/manifest";
 import { addDependency, findCoreManifest, loadBuildManifest, removeDependency } from "@neo-astra/manifest";
@@ -51,6 +51,18 @@ import { readProject, type ProjectManifest } from "./project.js";
 const VERSION = "1.2.0";
 const GENERATED_BY = `nopm/${VERSION}`;
 const COMPILER = { version: VERSION, apiVersion: "1.0" } as const;
+
+/** Requests whose declared targets overlap the configured compiler targets. */
+function activeRequests(project: ProjectManifest): readonly DependencyRequest[] {
+  const targets = new Set(project.targets.map((target) => target.name.toLowerCase()));
+  return project.dependencies
+    .filter(
+      (dependency) =>
+        dependency.targets.length === 0 ||
+        dependency.targets.some((target) => targets.has(target.toLowerCase())),
+    )
+    .map((dependency) => dependency.request);
+}
 
 const HELP = `NoPM universal package manager
 
@@ -256,7 +268,7 @@ function runLock(options: CliOptions): Promise<number> {
 
 async function runLockAsync(options: CliOptions): Promise<number> {
   const project = readProject(options.directory);
-  const requests = project.dependencies.map((dependency) => dependency.request);
+  const requests = activeRequests(project);
   const resolved = await collectDescriptors(project, requests);
   const resolution = resolveForTargets(
     resolved.requests,
@@ -536,6 +548,25 @@ function runInstall(options: CliOptions): Promise<number> {
 async function runInstallAsync(options: CliOptions): Promise<number> {
   const project = readProject(options.directory);
   const lockfile = currentLockfile(project, options);
+  const lockedIds = new Set(lockfile.packages.map((entry) => entry.id));
+  for (const entry of lockfile.packages) {
+    if (entry.lifecycleScripts) {
+      throw new NopmError(
+        "NP0008",
+        `Locked package '${entry.id}' requires lifecycle scripts, which are disabled.`,
+        entry.id,
+      );
+    }
+    for (const dependency of entry.dependencies) {
+      if (!lockedIds.has(dependency)) {
+        throw new NopmError(
+          "NP0008",
+          `Locked package '${entry.id}' depends on '${dependency}', which is not in the graph.`,
+          dependency,
+        );
+      }
+    }
+  }
   const store = await installLockedPackages(project.directory, lockfile, {
     generatedBy: GENERATED_BY,
   });
@@ -574,7 +605,13 @@ async function resolveProjectToolchain(project: ProjectManifest): Promise<Lockfi
   const env = process.env["ASTRA_CC"] ? { ASTRA_CC: process.env["ASTRA_CC"] } : {};
   try {
     const r = await resolveToolchainAsync({ projectRoot: project.directory, policy, env, probe, allowDownload: true });
-    return { rung: r.rung, id: r.id, family: r.family, path: r.path, version: r.version };
+    return {
+      rung: r.rung,
+      id: r.id,
+      family: r.family,
+      path: basename(r.path),
+      version: r.version,
+    };
   } catch (error) {
     // An auto request that finds no compiler records null; a malformed policy,
     // a bad ASTRA_CC, or an unresolved pin is a real failure.
@@ -587,7 +624,7 @@ async function resolveProjectToolchain(project: ProjectManifest): Promise<Lockfi
 function currentLockfile(project: ProjectManifest, options: CliOptions) {
   const lockfile = readLockfileFile(join(project.directory, LOCKFILE_NAME));
   if (options.locked || options.frozen) {
-    assertLockfileCurrent(lockfile, project.source);
+    assertLockfileCurrent(lockfile, project.manifestHash);
   } else if (lockfile.manifestHash !== project.manifestHash) {
     throw new NopmError(
       "NP0009",
@@ -693,7 +730,11 @@ async function collectDescriptorsAsync(
       }
     }
     if (item.root) {
-      exactRoots.push(resolved.request);
+      exactRoots.push(
+        item.request.targets === undefined
+          ? resolved.request
+          : { ...resolved.request, targets: item.request.targets },
+      );
     }
   }
 

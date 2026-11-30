@@ -131,4 +131,4 @@ ambiguity.
 
 ## Release code
 
-`PV-01`. Release target: TBD.
+`PV-01`. Release target: `1.2.0`.

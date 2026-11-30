@@ -1,0 +1,1 @@
+﻿{ "targets": { "web": { "backend": "js", "mode": "web" }, "native": { "backend": "c", "mode": "core" } } }

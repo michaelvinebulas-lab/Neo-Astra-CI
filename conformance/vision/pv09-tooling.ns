@@ -1,0 +1,6 @@
+@tags(fetch)
+module app.web
+
+pub fn main() {
+    println("x")
+}

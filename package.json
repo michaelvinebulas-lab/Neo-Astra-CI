@@ -29,8 +29,12 @@
     "conformance:pv03": "node conformance/vision/run-pv03.mjs",
     "conformance:pv04": "node conformance/vision/run-pv04.mjs",
     "conformance:pv05": "node conformance/vision/run-pv05.mjs",
+    "conformance:pv06": "node conformance/vision/run-pv06.mjs",
+    "conformance:pv07": "node conformance/vision/run-pv07.mjs",
+    "conformance:pv08": "node conformance/vision/run-pv08.mjs",
+    "conformance:pv09": "node conformance/vision/run-pv09.mjs",
     "ci": "node scripts/ci.mjs",
-    "verify": "node scripts/check-versions.mjs && node scripts/check-error-codes.mjs && npm run build && npm test && npm run test:boundary && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && npm run conformance:pv02 && npm run conformance:pv03 && npm run conformance:pv04 && npm run conformance:pv05",
+    "verify": "node scripts/check-versions.mjs && node scripts/check-error-codes.mjs && npm run build && npm test && npm run test:boundary && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && npm run conformance:pv02 && npm run conformance:pv03 && npm run conformance:pv04 && npm run conformance:pv05 && npm run conformance:pv06 && npm run conformance:pv07 && npm run conformance:pv08 && npm run conformance:pv09",
     "astra": "node orchestrator/packages/cli/dist/index.js",
     "nova": "cargo run -q -p astra-nova --bin nova --",
     "nopm": "node orchestrator/packages/nopm/dist/cli.js"

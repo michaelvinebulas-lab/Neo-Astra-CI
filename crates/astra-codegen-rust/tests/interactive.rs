@@ -19,6 +19,7 @@ fn compile_fixture_to_rust() -> (String, String) {
         mode: Some(Mode::System),
         integer_policy: Default::default(),
         strings_model: Default::default(),
+        ffi: Default::default(),
     });
     assert!(
         response.program.is_some() && response.diagnostics.is_empty(),

@@ -93,6 +93,52 @@ fn reject(code: &'static str, message: impl Into<String>) -> Reject {
     }
 }
 
+/// Declares the C symbols backed by manifest-mapped foreign modules.
+fn foreign_prototypes(tcx: &mut TyCtxt, module: &CModule) -> String {
+    let mut out = String::new();
+    let has_foreign = module
+        .ast
+        .items
+        .iter()
+        .any(|item| matches!(&item.kind, ast::ItemKind::ForeignModule(_)));
+    if has_foreign {
+        out.push_str("#include <stdint.h>\n");
+    }
+    for item in &module.ast.items {
+        let ast::ItemKind::ForeignModule(foreign) = &item.kind else {
+            continue;
+        };
+        for function in &foreign.functions {
+            if !function.error_set.is_empty() {
+                out.clear();
+                tcx.rejects.push(reject(
+                    "NS8001",
+                    "fallible foreign functions are not supported by the C backend; use an infallible C ABI binding or the JS/TS ESM mapping",
+                ));
+                return out;
+            }
+            let mut parameter_types = Vec::new();
+            for parameter in &function.parameters {
+                let ty = tcx.c_type(&to_type(&parameter.ty));
+                parameter_types.push(format!("{ty} v_{}", sanitize(&parameter.name)));
+            }
+            let parameters = parameter_types.join(", ");
+            let return_type = if let Some(ty) = &function.return_type {
+                tcx.c_type(&to_type(ty))
+            } else {
+                tcx.c_type(&Type::Unit)
+            };
+            let _ = writeln!(
+                out,
+                "extern {return_type} astra_ffi_{}_{}({parameters});",
+                sanitize(&foreign.name),
+                sanitize(&function.name)
+            );
+        }
+    }
+    out
+}
+
 /// Emits a generated C translation unit (and the matching host shim path).
 pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
     if module
@@ -130,6 +176,11 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
         return Err(BackendError::new(r.code, &r.message));
     }
 
+    let ffi_prototypes = foreign_prototypes(&mut tcx, module);
+    if tcx.rejected() {
+        let r = tcx.rejects.into_iter().next().expect("non-empty");
+        return Err(BackendError::new(r.code, &r.message));
+    }
     let ann = Annotations::new(&module.annotations);
     let mut e = Emitter {
         module,
@@ -178,7 +229,7 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
     }
     let script_sources = e.emit_scripts();
     Ok(GeneratedC {
-        source: e.out,
+        source: format!("{ffi_prototypes}{}", e.out),
         header: None,
         host_shim: crate::runtime::host_shim(),
         script_sources,
@@ -272,6 +323,11 @@ pub fn emit_project(
             .filter_map(|k| header_map.get(k).cloned())
             .collect();
 
+        let ffi_prototypes = foreign_prototypes(&mut tcx, &entry.module);
+        if tcx.rejected() {
+            let r = tcx.rejects.into_iter().next().expect("non-empty");
+            return Err(BackendError::new(r.code, &r.message));
+        }
         let ann = Annotations::new(&entry.module.annotations);
         let mut e = Emitter {
             module: &entry.module,
@@ -317,7 +373,7 @@ pub fn emit_project(
             return Err(BackendError::new(r.code, &r.message));
         }
         let script_sources = e.emit_scripts();
-        let source = e.out.clone();
+        let source = format!("{ffi_prototypes}{}", e.out);
         let header = e.emit_header();
 
         results.push(GeneratedC {
@@ -447,13 +503,13 @@ fn check_export_as_uniqueness(items: &[ast::Item]) -> Result<(), BackendError> {
     for symbol in symbols {
         if symbol.is_empty() {
             return Err(BackendError::new(
-                "NS8027",
+                "NS8031",
                 "@export_as symbol must not be empty",
             ));
         }
         if !seen.insert(symbol.clone()) {
             return Err(BackendError::new(
-                "NS8027",
+                "NS8031",
                 format!("export symbol '{symbol}' is declared more than once"),
             ));
         }
@@ -472,7 +528,7 @@ fn check_project_export_as_uniqueness(
         for symbol in symbols {
             if let Some(owner) = seen.get(&symbol) {
                 return Err(BackendError::new(
-                    "NS8027",
+                    "NS8031",
                     format!(
                         "export symbol '{symbol}' is claimed by both module '{owner}' and module '{}'",
                         entry.key
@@ -842,7 +898,7 @@ impl<'a> Emitter<'a> {
     /// concrete instantiation from the dependency with `@export_as`.
     fn reject_generic_import(&mut self, dep_key: &str, imported: &str) {
         self.tcx.rejects.push(reject(
-            "NS8026",
+            "NS8030",
             format!(
                 "call to generic function '{imported}' imported from module '{dep_key}' is not supported by the C backend; export a concrete instantiation with @export_as in the dependency"
             ),
@@ -994,14 +1050,14 @@ impl<'a> Emitter<'a> {
                         let symbol = spec.symbol.clone();
                         if symbol.is_empty() {
                             self.tcx.rejects.push(reject(
-                                "NS8027",
+                                "NS8031",
                                 "@export_as symbol must not be empty",
                             ));
                             continue;
                         }
                         if self.instantiations.contains_key(&symbol) {
                             self.tcx.rejects.push(reject(
-                                "NS8027",
+                                "NS8031",
                                 format!("duplicate export symbol '{symbol}'"),
                             ));
                             continue;
@@ -1020,6 +1076,43 @@ impl<'a> Emitter<'a> {
                 _ => {}
             }
         }
+    }
+
+    fn emit_typedefs_prototypes_and_code(&mut self, fns: &[ast::FunctionDecl], code: &str) {
+        if !self.tcx.typedefs.is_empty() {
+            for decl in &self.tcx.typedefs.clone() {
+                self.out.push_str(decl);
+                self.out.push('\n');
+            }
+            self.out.push('\n');
+        }
+        if !self.tcx.shapes.is_empty() {
+            for shape in &self.tcx.shapes.clone() {
+                self.out.push_str(shape);
+                self.out.push('\n');
+            }
+            self.out.push('\n');
+        }
+        for f in fns {
+            self.emit_fn_proto(f);
+        }
+        self.emit_instantiation_protos();
+        for proto in self.task_protos.clone() {
+            self.out.push_str(&proto);
+            self.out.push('\n');
+        }
+        self.out.push('\n');
+        if !self.scripts.is_empty() {
+            for s in &self.scripts.clone() {
+                for exp in &s.exports {
+                    let (ret_c, params_c) = self.script_export_signature(exp);
+                    let symbol = self.script_export_symbol(s, &exp.name);
+                    let _ = writeln!(self.out, "{ret_c} {symbol}({params_c});");
+                }
+            }
+            self.out.push('\n');
+        }
+        self.out.push_str(code);
     }
 
     fn emit_program(&mut self) {
@@ -1056,41 +1149,8 @@ impl<'a> Emitter<'a> {
         self.out.push_str(RUNTIME_HEADER);
         self.out.push('\n');
         self.out.push('\n');
-        if !self.tcx.typedefs.is_empty() {
-            for decl in &self.tcx.typedefs.clone() {
-                self.out.push_str(decl);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
-        if !self.tcx.shapes.is_empty() {
-            for shape in &self.tcx.shapes.clone() {
-                self.out.push_str(shape);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
         // Forward declarations so call order does not matter.
-        for f in &fns {
-            self.emit_fn_proto(f);
-        }
-        self.emit_instantiation_protos();
-        for proto in self.task_protos.clone() {
-            self.out.push_str(&proto);
-            self.out.push('\n');
-        }
-        self.out.push('\n');
-        if !self.scripts.is_empty() {
-            for s in &self.scripts.clone() {
-                for exp in &s.exports {
-                    let (ret_c, params_c) = self.script_export_signature(exp);
-                    let symbol = self.script_export_symbol(s, &exp.name);
-                    let _ = writeln!(self.out, "{ret_c} {symbol}({params_c});");
-                }
-            }
-            self.out.push('\n');
-        }
-        self.out.push_str(&code);
+        self.emit_typedefs_prototypes_and_code(&fns, &code);
     }
 
     /// Like `emit_program` but for multi-module (linked) builds:
@@ -1135,41 +1195,8 @@ impl<'a> Emitter<'a> {
         if !dep_headers.is_empty() {
             self.out.push('\n');
         }
-        if !self.tcx.typedefs.is_empty() {
-            for decl in &self.tcx.typedefs.clone() {
-                self.out.push_str(decl);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
-        if !self.tcx.shapes.is_empty() {
-            for shape in &self.tcx.shapes.clone() {
-                self.out.push_str(shape);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
         // Forward declarations (extern linkage in linked mode).
-        for f in &fns {
-            self.emit_fn_proto(f);
-        }
-        self.emit_instantiation_protos();
-        for proto in self.task_protos.clone() {
-            self.out.push_str(&proto);
-            self.out.push('\n');
-        }
-        self.out.push('\n');
-        if !self.scripts.is_empty() {
-            for s in &self.scripts.clone() {
-                for exp in &s.exports {
-                    let (ret_c, params_c) = self.script_export_signature(exp);
-                    let symbol = self.script_export_symbol(s, &exp.name);
-                    let _ = writeln!(self.out, "{ret_c} {symbol}({params_c});");
-                }
-            }
-            self.out.push('\n');
-        }
-        self.out.push_str(&code);
+        self.emit_typedefs_prototypes_and_code(&fns, &code);
     }
 
     /// Emits a C header (`<module>.h`) containing extern prototypes for every
@@ -1405,7 +1432,7 @@ impl<'a> Emitter<'a> {
         for script in &scripts {
             if !names.insert(script.name.as_str()) {
                 self.tcx.rejects.push(reject(
-                    "NS8027",
+                    "NS8031",
                     format!(
                         "duplicate @script name '{}' in module '{}'",
                         script.name, self.module.name
@@ -1416,7 +1443,7 @@ impl<'a> Emitter<'a> {
             for export in &script.exports {
                 if !exports.insert(export.name.as_str()) {
                     self.tcx.rejects.push(reject(
-                        "NS8027",
+                        "NS8031",
                         format!(
                             "duplicate script export name '{}' in @script '{}'",
                             export.name, script.name
@@ -2199,11 +2226,11 @@ impl<'a> Emitter<'a> {
             if self.pin_returns {
                 let ret_ty = self.cur_ret.clone();
                 let ret_c = self.tcx.c_type(&ret_ty);
-                let tmp = self.freshid("ret");
-                let _ = writeln!(self.out, "    {ret_c} {tmp} = {v};");
-                self.emit_pin_roots(&tmp, &ret_ty);
+                let pinned = self.freshid("ret");
+                let _ = writeln!(self.out, "    {ret_c} {pinned} = {v};");
+                self.emit_pin_roots(&pinned, &ret_ty);
                 self.emit_frame_exit();
-                let _ = writeln!(self.out, "    return {tmp};");
+                let _ = writeln!(self.out, "    return {pinned};");
             } else {
                 self.emit_frame_exit();
                 let _ = writeln!(self.out, "    return {v};");
@@ -3171,6 +3198,70 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        module: &'a CModule,
+        tcx: &'a mut TyCtxt,
+        ann: Annotations,
+        policy: IntegerPolicy,
+        scripts: Vec<ast::ScriptBlock>,
+        linked: bool,
+        prefix: String,
+        imports: HashMap<String, (String, String)>,
+        namespaces: HashMap<String, String>,
+        default_imports: HashSet<String>,
+        dep_headers: Vec<String>,
+        emit_main_entry: bool,
+        library: bool,
+    ) -> Self {
+        Self {
+            module,
+            tcx,
+            ann,
+            policy,
+            scripts,
+            linked,
+            prefix,
+            module_stem: String::new(),
+            generic_fns_by_key: HashMap::new(),
+            imports,
+            namespaces,
+            default_imports,
+            dep_headers,
+            emit_main_entry,
+            library,
+            pin_returns: false,
+            out: String::new(),
+            pre: String::new(),
+            fresh: 0,
+            cur_ret: Type::Unit,
+            cur_err: None,
+            in_spawn_body: false,
+            expected: None,
+            instantiations: BTreeMap::new(),
+            pending_instantiations: VecDeque::new(),
+            emitted_instantiations: HashSet::new(),
+            defers: Vec::new(),
+            roots: None,
+            hoist: true,
+            scope_tasks: Vec::new(),
+            pending_pattern_locals: Vec::new(),
+            pending_pattern_slots: Vec::new(),
+            task_defs: String::new(),
+            task_protos: Vec::new(),
+        }
+    }
+
+    /// True when `name` is a `foreign module` in the checked source.
+    fn is_foreign_module(&self, name: &str) -> bool {
+        self.module.ast.items.iter().any(|item| {
+            matches!(
+                &item.kind,
+                ast::ItemKind::ForeignModule(module) if module.name == name
+            )
+        })
+    }
+
     fn call_c(&mut self, callee: &Expr, args: &[Expr], e: &Expr) -> String {
         // `Channel.create<str>()` parses as a type-argument wrapper around the
         // member callee. Unwrap it here (not by recursing) so the call's own
@@ -3245,6 +3336,15 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Member { target, member } => {
                 if let ExprKind::Identifier(owner) = &target.kind {
+                    if self.is_foreign_module(owner) {
+                        let arg_c = self.args_c(args);
+                        return format!(
+                            "astra_ffi_{}_{}({})",
+                            sanitize(owner),
+                            sanitize(member),
+                            arg_c
+                        );
+                    }
                     match (owner.as_str(), member.as_str()) {
                         ("Option", "Some") => return self.some_c(args, e),
                         ("Result", "Ok") => return self.ok_c(args, e),
@@ -3862,13 +3962,13 @@ impl<'a> Emitter<'a> {
             (Some(Type::Result(ok, err)), "error") => {
                 let r = self.expr(receiver);
                 let res_c = self.tcx.c_type(&Type::Result(ok.clone(), err.clone()));
-                let tmp = self.fresh_id("reserr");
-                let _ = writeln!(self.pre, "    {res_c} {tmp} = {r};");
+                let payload = self.fresh_id("reserr");
+                let _ = writeln!(self.pre, "    {res_c} {payload} = {r};");
                 let _ = writeln!(
                     self.pre,
-                    "    if ({tmp}.ok) astra_panic(\"called error() on Ok\");"
+                    "    if ({payload}.ok) astra_panic(\"called error() on Ok\");"
                 );
-                format!("{tmp}.error")
+                format!("{payload}.error")
             }
             (Some(Type::Str), "slice") => {
                 // `str.slice(start, end)` is fallible (spec Â§6.2): byte

@@ -1,6 +1,6 @@
 # PV-05 evidence report
 
-Generated: 2026-11-29T13:44:19.095Z
+Generated: 2026-11-30T10:21:46.557Z
 Sources: `conformance/vision/pv05-tasks.ns`, `pv05-join.ns`, `pv05-detached.ns`, `pv05-worker.ns`, and `pv05-propagate.ns`.
 Manifests: `conformance/vision/pv05/{tasks,join,detached,worker,propagate}/`.
 Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).
@@ -21,7 +21,7 @@ Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` 
 | js emits scoped task helpers | PASS | $enterTaskScope, $exitTaskScope, $spawn, $channel |
 | scope exit keeps children joined on js | PASS | $exitTaskScope checks unjoined children |
 | browser js emits a real Worker | PASS | new Worker with no Node-only imports |
-| browser run executes the task on a Worker | PASS | hello<br>WORKERS=1 |
+| browser run executes the task on a Worker | PASS | hello<br>WORKERS=1<br>WORKER_OUTPUT=1 |
 | native rejects postfix propagation in spawn | PASS | NS8001 |
 
 ## Notes

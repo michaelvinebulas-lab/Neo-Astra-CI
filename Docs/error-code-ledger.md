@@ -86,6 +86,7 @@ Within `NS`, the second digit is the phase:
 | `NS2017` | Reserved for v0.2 front-end follow-ups |
 | `NS2018` | Reserved for v0.2 front-end follow-ups |
 | `NS2019` | Reserved for v0.2 front-end follow-ups |
+| `NS2020` | Malformed `impl`, `trait`, `@component`, or `@system` declaration (edition 0.3) |
 
 ---
 
@@ -132,6 +133,12 @@ Within `NS`, the second digit is the phase:
 | `NS4017` | Invalid pattern or pattern arity |
 | `NS4018` | Invalid type argument or arity |
 | `NS4019` | A value carrying a `Task` handle would cross a task boundary by copy: channel element, spawn capture, or spawn result |
+| `NS4020` | Invalid `self` parameter in an `impl` method (edition 0.3) |
+| `NS4021` | No method matches the receiver and arguments (edition 0.3) |
+| `NS4022` | Trait bound is not satisfied (edition 0.3) |
+| `NS4023` | `dyn Trait` used with a trait that is not object-safe (edition 0.3) |
+| `NS4024` | Borrow rule violation: escaping borrow or shared/exclusive conflict (edition 0.3) |
+| `NS4025` | Conflicting or duplicate trait impls (edition 0.3) |
 
 ---
 
@@ -155,6 +162,8 @@ Within `NS`, the second digit is the phase:
 |---|---|
 | `NS6001` | Manual allocation outside a manual-memory scope |
 | `NS6002` | Manual allocation of a GC-managed element type (`Ptr<T>` is never a GC root, §8.4) |
+| `NS6003` | `drop` on a raw `Ptr<T>` or a type that owns no resource (edition 0.3) |
+| `NS6004` | Managed component placed in manual storage (edition 0.3) |
 
 ---
 
@@ -197,11 +206,15 @@ Within `NS`, the second digit is the phase:
 | `NS8022` | Fixed-size arrays are not supported by the C backend first slice |
 | `NS8024` | Printing this value type is not supported by the C backend first slice |
 | `NS8025` | The tuple type is unavailable for this tuple expression in the C backend |
-| `NS8026` | A cross-module call to a generic function is unsupported by the C backend first slice |
-| `NS8027` | Duplicate script export symbol or `@export_as` symbol across the artifact |
+| `NS8026` | Active target does not support the requested edition-0.3 construct |
+| `NS8027` | Order-dependent use of an unspecified query iteration order (edition 0.3) |
+| `NS8028` | Undeclared dynamic query forces unsupported parallel scheduling (edition 0.3) |
+| `NS8029` | Type cannot satisfy the `@repr(c)` layout contract (edition 0.3) |
+| `NS8030` | A cross-module call to a generic function is unsupported by the C backend first slice |
+| `NS8031` | Duplicate script export symbol or `@export_as` symbol across the artifact |
 | `NS8099` | `Never` appears as a stored type, which the C backend cannot emit |
 
-Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8028`–`NS8098`.
+Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8032`–`NS8098`.
 
 ---
 

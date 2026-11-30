@@ -218,6 +218,14 @@ impl ProjectManifests {
         }
     }
 
+    /// Manifest FFI mapping passed through to the code generators.
+    fn ffi_value(&self) -> serde_json::Value {
+        self.core
+            .ffi
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+
     /// Reject unknown semantic-policy values instead of silently falling back.
     fn validate_policies(&self) -> Result<(), ManifestError> {
         if let Some(value) = self
@@ -1103,6 +1111,7 @@ fn project_check(project: &ProjectManifests, json: bool, mode: Option<Mode>) -> 
             mode: selected_mode,
             integer_policy: project.integer_policy(),
             strings_model: project.string_model(),
+            ffi: project.ffi_value(),
         };
         Some(astra_compiler_api::check_project(&request))
     };
@@ -1455,6 +1464,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
         mode,
         integer_policy: Default::default(),
         strings_model: Default::default(),
+        ffi: Default::default(),
     };
     let compiler = FrontendCompiler;
     let mut response = compiler.check(&request);

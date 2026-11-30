@@ -472,10 +472,7 @@ fn main() {
                                     Vec::new()
                                 }
                             }
-                            Err(diags) => {
-                                publish_diagnostics_for_text(&uri, text, &diags);
-                                Vec::new()
-                            }
+                            Err(_) => Vec::new(),
                         }
                     } else {
                         Vec::new()
@@ -662,21 +659,6 @@ fn write_message(value: &Value) {
     let mut stdout = io::stdout().lock();
     let _ = write!(stdout, "Content-Length: {}\r\n\r\n{}", body.len(), body);
     let _ = stdout.flush();
-}
-
-fn publish_diagnostics_for_text(uri: &str, text: &str, diags: &[Diagnostic]) {
-    let lsp_diags: Vec<LspDiagnostic> = diags
-        .iter()
-        .map(|d| diag_to_lsp(text, d, Some(uri)))
-        .collect();
-    write_message(&json!({
-        "jsonrpc": "2.0",
-        "method": "textDocument/publishDiagnostics",
-        "params": {
-            "uri": uri,
-            "diagnostics": lsp_diags
-        }
-    }));
 }
 
 fn diag_to_lsp(text: &str, d: &Diagnostic, uri: Option<&str>) -> LspDiagnostic {

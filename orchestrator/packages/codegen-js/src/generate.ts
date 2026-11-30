@@ -1162,50 +1162,38 @@ const TS_HELPER_OVERRIDES: Partial<Record<HelperName, readonly string[]>> = {
     "  $taskScopes.pop();",
     "  for (const task of scope.tasks) {",
     "    if (task.joined) continue;",
-    "    const outcome = task.outcome as { readonly ok?: boolean; readonly panic?: unknown } | undefined;",
-    "    if (outcome === undefined) {",
+    "    const resultState = task.outcome as { readonly ok?: boolean; readonly panic?: unknown } | undefined;",
+    "    if (resultState === undefined) {",
     '      if (task.cancelled) $taskError("task was cancelled");',
     '      $taskError("task failed without a value");',
     "    }",
-    "    if (outcome.panic !== undefined) $taskError(outcome.panic);",
+    "    if (resultState.panic !== undefined) $taskError(resultState.panic);",
     "  }",
     "  return undefined;",
     "}",
   ],
   spawn: [
     "function $spawn<T>(body: () => T): AstraTask<T> {",
-    "  const task: AstraTask<T> = {",
-    "    $task: true,",
-    "    cancelled: false,",
-    "    joined: false,",
-    "    outcome: undefined,",
-    "    join() { return $taskJoin(this) as T; },",
-    "    cancel() { $taskCancel(this); },",
-    "    canceled() { return $taskCanceled(this); },",
-    "  };",
-    "  try {",
-    "    task.outcome = { ok: true, value: body() };",
-    "  } catch (error) {",
-    '    const failure = error as { $failure?: boolean; error?: unknown } | null | undefined;',
-    "    if (failure !== null && failure !== undefined && failure.$failure) task.outcome = { ok: false, error: failure.error };",
-    "    else task.outcome = { panic: error };",
-    "  }",
-    "  if ($taskScopes.length > 0) $taskScopes[$taskScopes.length - 1].tasks.push(task);",
-    "  return task;",
-    "}",
+    ...HELPERS.spawn.slice(1).map((line) =>
+      line
+        .replace("const task = {", "const task: any = {")
+        .replaceAll("globalThis.__astraWorkers", "(globalThis as any).__astraWorkers")
+        .replace("error.$failure", "(error as any)?.$failure")
+        .replace("error.error", "(error as any)?.error"),
+    ),
   ],
   taskJoin: [
     "function $taskJoin<T>(task: AstraTask<T>): T | { readonly $failure: true; readonly error: unknown } {",
     "  task.joined = true;",
-    "  const outcome = task.outcome as",
+    "  const resultState = task.outcome as",
     "    | { readonly ok?: boolean; readonly error?: unknown; readonly panic?: unknown }",
     "    | undefined;",
-    "  if (outcome === undefined) {",
+    "  if (resultState === undefined) {",
     '    if (task.cancelled) $taskError("task was cancelled");',
     '    $taskError("task failed without a value");',
     "  }",
-    "  if (outcome.panic !== undefined) $taskError(outcome.panic);",
-    "  if (!outcome.ok) return $failure(outcome.error);",
+    "  if (resultState.panic !== undefined) $taskError(resultState.panic);",
+    "  if (!resultState.ok) return $failure(resultState.error);",
     "  return (task.outcome as { readonly ok: true; readonly value: T }).value;",
     "}",
   ],
@@ -1213,8 +1201,8 @@ const TS_HELPER_OVERRIDES: Partial<Record<HelperName, readonly string[]>> = {
     "function $channel<T>(): AstraChannel<T> {",
     "  return { $channel: true, capacity: 16, buffer: [], closed: false };",
     "}",
-    "function $channelError(message: string): ChannelError {",
-    '  return { $type: "ChannelError", 0: message };',
+    "function $channelError(detail: string): ChannelError {",
+    '  return { $type: "ChannelError", 0: detail };',
     "}",
     "function $channelSend<T>(channel: AstraChannel<T>, value: T): { readonly $result: true; readonly ok: true; readonly value: undefined } | { readonly $result: true; readonly ok: false; readonly error: ChannelError } {",
     '  if (channel.closed) return $err($channelError("send on a closed channel"));',
@@ -1467,9 +1455,15 @@ class JavaScriptGenerator {
   private readonly looseTypes = new Set<LooseTypeName>();
   private readonly diagnostics: CodegenDiagnostic[] = [];
   private readonly reported = new Set<string>();
+  private readonly moduleName: string;
   private readonly scriptImports: string[] = [];
   /** Fresh, collision-free aliases for script-block namespace imports. */
   private readonly scriptAliases = new FreshNames();
+  private readonly foreignImports: string[] = [];
+  /** Local JS binding for each manifest-mapped foreign function. */
+  private readonly foreignBindings = new Map<string, string>();
+  /** Declared error type for fallible foreign functions. */
+  private readonly foreignErrors = new Map<string, string>();
   private readonly scriptDeclarations = new Map<string, string>();
   private readonly scriptArtifacts: CodegenArtifact[] = [];
   private tempIndex = 0;
@@ -1487,12 +1481,14 @@ class JavaScriptGenerator {
 
   constructor(
     ir: ModuleIr,
+    moduleName: string,
     sourceText?: string,
     moduleSpecifiers?: Readonly<Record<string, string>>,
     backend: "js" | "ts" = "js",
     transpileTypeScript?: TypeScriptTranspiler,
   ) {
     this.ir = ir;
+    this.moduleName = moduleName;
     this.sourceText = sourceText;
     this.moduleSpecifiers = moduleSpecifiers;
     this.backend = backend;
@@ -1520,6 +1516,7 @@ class JavaScriptGenerator {
         }
       }
     }
+    this.prepareForeignBindings();
   }
 
   private get isTs(): boolean {
@@ -1965,10 +1962,7 @@ class JavaScriptGenerator {
         return `type ${jsName(data.name)}${typeParameters} = ${this.astType(data.ty, data.span)};`;
       }
       case "ForeignModule":
-        this.unsupported(
-          item.span,
-          `Foreign module '${item.name}' is not supported by the ${this.backendName} backend; use the native C target for FFI.`,
-        );
+        // Calls lower to imports from the manifest mapping in emitImports().
         return "";
       case "ScriptBlock":
         return this.scriptDeclarations.get(item.name) ?? "";
@@ -2438,8 +2432,56 @@ class JavaScriptGenerator {
     ].join("\n");
   }
 
+  /** Registers manifest-mapped foreign imports before any body is emitted. */
+  private prepareForeignBindings(): void {
+    const ffi = this.ir.ffi;
+    if (!isRecord(ffi)) return;
+    const backendKey = this.isTs ? "ts" : "js";
+    for (const item of this.ast.items) {
+      if (variantOf(item.kind) !== "ForeignModule") continue;
+      const declaration = structPayload<{
+        readonly name: string;
+        readonly functions: readonly {
+          readonly name: string;
+          readonly error_set?: readonly unknown[];
+        }[];
+      }>(item.kind, "ForeignModule");
+      const target = ffi[declaration.name];
+      if (!isRecord(target)) continue;
+      const active = target["active"];
+      const binding = isRecord(active) ? active : target[backendKey];
+      if (!isRecord(binding)) continue;
+      const source = binding["source"];
+      if (typeof source !== "string" || source.length === 0) continue;
+      const fileName = source.replace(/\\/g, "/").split("/").pop() ?? source;
+      const encoded = declaration.name.replace(/[\\/]/g, "_");
+      const segments = this.moduleName.split(/[\\/]/u);
+      const prefix = "../".repeat(Math.max(1, segments.length - 1));
+      const specifier = `${prefix}ffi/${encoded}/${fileName}`;
+      for (const fn of declaration.functions) {
+        const local = `__astra_ffi_${jsName(declaration.name)}_${jsName(fn.name)}`;
+        this.foreignImports.push(
+          `import { ${jsName(fn.name)} as ${local} } from ${JSON.stringify(specifier)};`,
+        );
+        const key = `${declaration.name}.${fn.name}`;
+        this.foreignBindings.set(key, local);
+        const firstError = fn.error_set?.[0];
+        if (firstError !== undefined) {
+          const errorSegments =
+            isRecord(firstError) && Array.isArray(firstError["segments"])
+              ? (firstError["segments"] as readonly unknown[])
+              : typeof firstError === "string"
+                ? [firstError]
+                : ["FfiError"];
+          const errorName = jsName(String(errorSegments[errorSegments.length - 1] ?? "FfiError"));
+          this.foreignErrors.set(key, errorName);
+        }
+      }
+    }
+  }
+
   private emitImports(): string {
-    const lines: string[] = [...this.scriptImports];
+    const lines: string[] = [...this.scriptImports, ...this.foreignImports];
     for (const imported of this.hir.imports) {
       const specifier = this.moduleSpecifier(imported.module, imported.span);
       if (specifier === undefined) {
@@ -3454,6 +3496,23 @@ class JavaScriptGenerator {
         data.callee.kind,
         "Member",
       );
+      if (variantOf(member.target.kind) === "Identifier") {
+        const owner = payloadOf(member.target.kind) as string;
+        const key = `${owner}.${member.member}`;
+        const binding = this.foreignBindings.get(key);
+        if (binding !== undefined) {
+          const errorType = this.foreignErrors.get(key);
+          if (errorType === undefined) {
+            return `${binding}(${args.join(", ")})`;
+          }
+          this.useHelper("ok");
+          this.useHelper("err");
+          return (
+            `(() => { try { return $ok(${binding}(${args.join(", ")})); } ` +
+            `catch (error) { return $err({ $type: ${JSON.stringify(errorType)}, 0: String(error && error.message !== undefined ? error.message : error) }); } })()`
+          );
+        }
+      }
       const emitted = this.emitMethodCall(
         member.target,
         member.member,
@@ -3944,10 +4003,10 @@ class JavaScriptGenerator {
     const scrutinee = this.prepareMatchScrutinee(value);
     const prelude = [...scrutinee.lines];
     const segments: string[] = [];
-    let hasCatchAll = false;
+    let hasWildcardArm = false;
 
     for (const arm of arms) {
-      if (hasCatchAll) {
+      if (hasWildcardArm) {
         continue;
       }
       const pattern = this.lowerPattern(
@@ -3966,13 +4025,13 @@ class JavaScriptGenerator {
           ? ""
           : `if (${pattern.checks.join(" && ")}) `;
       if (pattern.checks.length === 0) {
-        hasCatchAll = true;
+        hasWildcardArm = true;
       }
       segments.push(`${guard}{\n${bindings}${indent(body)}\n}`);
     }
 
     let chain = segments.join(" else ");
-    if (!hasCatchAll) {
+    if (!hasWildcardArm) {
       this.useHelper("panic");
       const fallback = `{\n${indent('$panic("non-exhaustive match");')}\n}`;
       chain = chain.length === 0 ? fallback : `${chain} else ${fallback}`;
@@ -4325,6 +4384,7 @@ export function generateModule(request: CodegenRequest): CodegenResult {
   const ir = parseModuleIr(request.ir);
   return new JavaScriptGenerator(
     ir,
+    request.moduleName,
     request.sourceText,
     request.moduleSpecifiers,
     request.backend === "ts" ? "ts" : "js",

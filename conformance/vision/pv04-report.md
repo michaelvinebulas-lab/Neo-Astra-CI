@@ -1,6 +1,6 @@
 # PV-04 evidence report
 
-Generated: 2026-11-29T13:44:05.209Z
+Generated: 2026-11-30T10:21:12.890Z
 Sources: `conformance/vision/pv04-managed.ns`, `pv04-manual.ns`, and `pv04-ns6002.ns`.
 Manifests: `conformance/vision/pv04/{managed,manual,ns6002}/`.
 Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).
@@ -16,7 +16,9 @@ Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` 
 | managed native output | PASS | 2 |
 | manual native output matches managed | PASS | 2 |
 | js rejects manual memory | PASS | codes NS8003; output null |
+| js leaves no runnable artifact | PASS | dist cleaned on rejection |
 | ts rejects manual memory | PASS | codes NS8003; output null |
+| ts leaves no runnable artifact | PASS | dist cleaned on rejection |
 | negative control: managed js builds | PASS | no NS8003 without a manual scope |
 | GC stress preserves managed output | PASS | 2 |
 | GC stress preserves manual output | PASS | 2 |

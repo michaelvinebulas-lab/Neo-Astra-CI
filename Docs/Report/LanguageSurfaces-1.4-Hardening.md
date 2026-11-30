@@ -83,7 +83,7 @@ Tier-1 release checks because those toolchains are not installed here.
 - **C/native:** struct fields and enum members share one canonical, keyword-
   and Unicode-safe spelling; non-literal `panic`/`abort` messages are rejected.
   A second pass added qualified script exports/typedefs, unique header guards,
-  sanitized module stems, global `NS8027` export uniqueness, `NS8026` rejection
+  sanitized module stems, global `NS8031` export uniqueness, `NS8030` rejection
   for cross-module generics, and signed `MIN/-1` div/rem helpers (10 new tests).
 - **JS/TS:** script source maps no longer apply a stale two-line header;
   source-map generation is linear instead of quadratic; `checkProject`/

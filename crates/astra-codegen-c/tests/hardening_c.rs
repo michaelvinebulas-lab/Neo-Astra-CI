@@ -213,7 +213,7 @@ fn cross_module_generic_call_is_rejected_with_ns8026() {
         ),
     ];
     let error = project_modules(modules).expect_err("calling an imported generic must be rejected");
-    assert_eq!(error.code, "NS8026", "unexpected diagnostic: {error:?}");
+    assert_eq!(error.code, "NS8030", "unexpected diagnostic: {error:?}");
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn cross_module_generic_namespace_call_is_rejected_with_ns8026() {
         ),
     ];
     let error = project_modules(modules).expect_err("calling an imported generic must be rejected");
-    assert_eq!(error.code, "NS8026", "unexpected diagnostic: {error:?}");
+    assert_eq!(error.code, "NS8030", "unexpected diagnostic: {error:?}");
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn export_as_uniqueness_is_validated_across_the_artifact() {
         ),
     ];
     let error = emit_entries(entries).expect_err("duplicate export symbols must be rejected");
-    assert_eq!(error.code, "NS8027", "unexpected diagnostic: {error:?}");
+    assert_eq!(error.code, "NS8031", "unexpected diagnostic: {error:?}");
 }
 
 #[test]
@@ -396,7 +396,7 @@ module test.script_dup
         _ => unreachable!(),
     }
     let error = astra_codegen_c::generate(&module).expect_err("duplicate exports must be rejected");
-    assert_eq!(error.code, "NS8027", "unexpected diagnostic: {error:?}");
+    assert_eq!(error.code, "NS8031", "unexpected diagnostic: {error:?}");
 }
 
 #[test]

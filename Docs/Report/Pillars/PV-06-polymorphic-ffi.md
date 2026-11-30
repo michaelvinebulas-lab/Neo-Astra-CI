@@ -1,6 +1,6 @@
 # PV-06 — Polymorphic FFI
 
-**Status:** Partial
+**Status:** Proven (scoped; see `Docs/todo.md` for FFI ownership/encoding gap).
 **Pillar:** One `foreign module` declaration, target-specific manifest bindings, C ABI base layer, explicit error mapping.
 
 ## Original promise
@@ -73,4 +73,4 @@ Manifest mapping:
 
 ## Release code
 
-`PV-06`. Release target: TBD.
+`PV-06`. Release target: `1.3.0`.

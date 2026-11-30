@@ -1,0 +1,11 @@
+// PV-06 polymorphic FFI: one foreign declaration consumed by native C ABI and
+// JS/TS ESM mappings without source changes.
+foreign module math_lib {
+    fn add(a: i32, b: i32) -> i32
+}
+
+module app.main
+
+pub fn main() {
+    println(math_lib.add(2, 3))
+}

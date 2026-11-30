@@ -106,6 +106,9 @@ pub struct ModuleIr {
     pub manual_memory_scopes: Vec<astra_core::span::Span>,
     /// Selected integer arithmetic policy.
     pub integer_policy: IntegerPolicy,
+    /// Manifest FFI mapping, passed through to target code generators.
+    #[serde(default)]
+    pub ffi: Value,
 }
 
 /// Parameters for the `check` and `compile` commands.
@@ -128,6 +131,9 @@ pub struct CompileRequest {
     /// String representation policy from the manifest. Defaults to `utf8`.
     #[serde(default)]
     pub strings_model: StringModel,
+    /// Manifest FFI mapping, passed through to target code generators.
+    #[serde(default)]
+    pub ffi: Value,
 }
 
 /// Parameters for the `migrate` command.
@@ -464,6 +470,9 @@ pub struct ProjectCheckRequest {
     /// String representation policy recorded in the check metadata.
     #[serde(default)]
     pub strings_model: StringModel,
+    /// Manifest FFI mapping, passed through to target code generators.
+    #[serde(default)]
+    pub ffi: Value,
 }
 
 /// One source unit in a project check.
@@ -690,6 +699,7 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
             annotations: result.annotations.clone(),
             manual_memory_scopes: result.manual_memory_scopes.clone(),
             integer_policy: request.integer_policy,
+            ffi: request.ffi.clone(),
         });
         module_results.insert(
             key.clone(),
@@ -1162,6 +1172,7 @@ impl FrontendCompiler {
                                         annotations: checked.annotations.clone(),
                                         manual_memory_scopes: checked.manual_memory_scopes.clone(),
                                         integer_policy: request.integer_policy,
+                                        ffi: request.ffi.clone(),
                                     };
                                     // C backend: run the emitter and attach the
                                     // generated source as artifacts.
@@ -1689,10 +1700,29 @@ fn explain_for_request(request: &CompileRequest) -> ExplainResponse {
             edition: request.edition,
         },
     ) {
-        Ok(module) => ExplainResponse::success(infer_module_mode_named(
-            &module,
-            request.source.path.clone(),
-        )),
+        Ok(module) => {
+            let mut inference = infer_module_mode_named(&module, request.source.path.clone());
+            if let Some(explicit) = request.mode {
+                inference.explicit_mode = Some(explicit);
+                if !explicit.allows(inference.required_mode) {
+                    inference.diagnostics.push(Diagnostic::error(
+                        "NS5001",
+                        format!(
+                            "Explicit mode '{}' does not satisfy required mode '{}'.",
+                            explicit.as_str(),
+                            inference.required_mode.as_str()
+                        ),
+                    ));
+                }
+            }
+            ExplainResponse {
+                api_version: API_VERSION.to_owned(),
+                ok: inference.is_ok(),
+                inference: Some(inference.clone()),
+                explanation: Some(inference.explain()),
+                diagnostics: inference.diagnostics.clone(),
+            }
+        }
         Err(diagnostics) => ExplainResponse::failure(diagnostics),
     }
 }

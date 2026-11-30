@@ -175,13 +175,56 @@ workflows). `high` is deliberately held back for `1.6.0`.
   entry point, `print`, and implicit tail returns. Strings stay quoted; the
   profile is selected per project.
 
-### V2 - orchestrator rewrite (post-1.6)
+### 1.7.0 - Target matrix expansion and deferred backlog
+
+Expand the target and interop matrix and close every task previously held in
+`todo.md` under "Deferred - no version yet":
+
+- C++ as a build target and interop surface, in addition to the existing
+  inline `@script:cpp` support.
+- Assembly (ASM) as a build target and interop surface.
+- Python as a build target and interop surface, including Python script
+  embeddings (currently parsed but not generated).
+- Fallible allocation entry points for managed and region allocation.
+- `MutSlice<T>` behind pointer slice access, plus pointer/slice iteration.
+- Adaptive collection threshold and a pin release API for library returns.
+- Remaining script embeddings: Wasm and Java.
+- Cross-target triples with the pinned toolchain.
+- Thread pool as a later performance layer after thread-per-spawn.
+- Web Workers target for the concurrency model.
+- Export attributes for generic struct bindings, cross-module uniqueness for
+  author-named export symbols, and a structured mangled-name collision
+  diagnostic.
+- Remote/hosted playground compilation remains out of scope unless explicitly
+  enabled.
+
+`MutSlice<T>` and pointer/slice iteration are prerequisites for 1.8. A target
+that cannot implement a capability MUST reject it explicitly rather than
+silently emulating it.
+
+### 1.8.0 - Engine features (edition 0.3)
+
+Additive language features for a public engine, shipped as edition `0.3`:
+
+- OOP-style organization: `impl` methods with `self`, lexical `&T` / `&mut T`
+  references, traits with static dispatch, opt-in `dyn Trait`, and `init` /
+  `drop` hooks. No inheritance.
+- ECS data model: `@component` metadata with stable type ids, typed `@system`
+  parameters with `Query<...>` and inferred access sets, engine-owned storage,
+  `@before` / `@after` ordering, `@repr(c)`, and a fixed derive set.
+- Capability modes and the `Mode::allows` relation are unchanged; edition `0.1`
+  and `0.2` programs remain valid.
+
+Normative contract: [`spec-v0.3.md`](spec-v0.3.md). Design and staging:
+[`Report/Engine-1.8.md`](Report/Engine-1.8.md).
+
+### V2 - orchestrator rewrite (independent track)
 
 - Replace the TypeScript orchestrator with a C++20 implementation. The Rust
   core stays Rust; C is limited to the ABI boundary and leaf libraries.
   TypeScript remains the behavioral oracle and the isolated JS/TS bridge until
-  parity is proven. The release number is decided when the port starts; this
-  entry records the implementation direction, not a version commitment. See
+  parity is proven. This is an independent, unversioned track: it does not gate
+  1.7 or 1.8, and the release number is decided when the port starts. See
   [`Report/Orchestrator-v2.md`](Report/Orchestrator-v2.md).
 
 ### 2.0.0

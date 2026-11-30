@@ -1,0 +1,14 @@
+// PV-06 fallible FFI: the ESM bridge throws and the generated boundary maps
+// the exception to the declared error type explicitly.
+foreign module math_lib {
+    fn parse(s: str) -> i32 ! ParseIntError
+}
+
+module app.main
+
+pub fn main() {
+    match math_lib.parse("bad") {
+        Ok(value) => println(value)
+        Err(_) => println("ffi error")
+    }
+}

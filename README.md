@@ -6,6 +6,9 @@ targets. Source files use `.ns`; the CLI is `astra`.
 ## Repository
 
 - [`Docs/spec-v0.1.md`](Docs/spec-v0.1.md) - normative v0.1 language contract
+- [`Docs/spec-v0.2.md`](Docs/spec-v0.2.md) - normative edition 0.2 contract
+- [`Docs/spec-v0.3.md`](Docs/spec-v0.3.md) - planned edition 0.3 engine features (1.8)
+- [`Docs/Report/Engine-1.8.md`](Docs/Report/Engine-1.8.md) - engine feature design and staging
 - [`Docs/syntax-legend.md`](Docs/syntax-legend.md) - plain-language syntax and operator reference
 - [`Docs/install.md`](Docs/install.md) - install, run, and upgrade instructions
 - [`Docs/state.md`](Docs/state.md) - status, queue, and decisions
