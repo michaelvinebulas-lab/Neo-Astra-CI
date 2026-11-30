@@ -87,7 +87,36 @@ fn is_java_keyword(name: &str) -> bool {
     )
 }
 
+/// Deterministic 64-bit FNV-1a, used to keep sanitized identifiers unique.
+fn ident_hash(name: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in name.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Maps one Astra name to one Java identifier.
+///
+/// Plain ASCII names are preserved. Any name that needs sanitizing (Unicode,
+/// punctuation, leading digit, or a Java keyword) gets a stable hash suffix so
+/// two different source names can never collapse to the same Java identifier.
 fn ident(name: &str) -> String {
+    let plain = !name.is_empty()
+        && name
+            .char_indices()
+            .all(|(index, ch)| {
+                if index == 0 {
+                    ch.is_ascii_alphabetic() || ch == '_' || ch == '$'
+                } else {
+                    ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'
+                }
+            })
+        && !is_java_keyword(name);
+    if plain {
+        return name.to_owned();
+    }
     let mut out: String = name
         .chars()
         .map(|ch| {
@@ -101,10 +130,7 @@ fn ident(name: &str) -> String {
     if out.is_empty() || out.as_bytes()[0].is_ascii_digit() {
         out.insert(0, '_');
     }
-    if is_java_keyword(&out) {
-        out.insert(0, '_');
-    }
-    out
+    format!("{out}_{:016x}", ident_hash(name))
 }
 
 fn pad(indent: usize) -> String {
@@ -141,54 +167,72 @@ fn char_literal(ch: char) -> String {
     format!("'{inner}'")
 }
 
-/// Java has no integer literal suffixes; strip Astra's type suffix.
-fn numeric_literal(text: &str) -> String {
-    const SUFFIXES: &[&str] = &[
-        "usize", "isize", "i128", "u128", "i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8",
-        "f64", "f32",
-    ];
-    let mut out = text.trim().to_owned();
-    for suffix in SUFFIXES {
-        if out.len() > suffix.len() && out.ends_with(suffix) {
-            let prefix = &out[..out.len() - suffix.len()];
-            if prefix.chars().all(|c| {
-                c.is_ascii_digit()
-                    || c == '_'
-                    || c == '.'
-                    || c == 'x'
-                    || c == 'X'
-                    || c == 'e'
-                    || c == 'E'
-                    || c == '+'
-                    || c == '-'
-                    || c == 'a'
-                    || c == 'b'
-                    || c == 'c'
-                    || c == 'd'
-                    || c == 'f'
-                    || c == 'A'
-                    || c == 'B'
-                    || c == 'C'
-                    || c == 'D'
-                    || c == 'F'
-            }) {
-                out = prefix.to_owned();
-                break;
+const NUMERIC_SUFFIXES: &[&str] = &[
+    "usize", "isize", "i128", "u128", "i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8",
+    "f64", "f32",
+];
+
+/// Mirrors the lexer: consume the full number body, then look for exactly one
+/// Astra type suffix. Scanning for `e`/`f` inside the body would corrupt hex
+/// literals such as `0xdeadbeef`.
+fn split_numeric_suffix(text: &str) -> (&str, Option<&str>) {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    if text.starts_with("0x") || text.starts_with("0X") {
+        index = 2;
+        while index < bytes.len() && (bytes[index].is_ascii_hexdigit() || bytes[index] == b'_') {
+            index += 1;
+        }
+    } else if text.starts_with("0b") || text.starts_with("0B") {
+        index = 2;
+        while index < bytes.len()
+            && (bytes[index] == b'0' || bytes[index] == b'1' || bytes[index] == b'_')
+        {
+            index += 1;
+        }
+    } else {
+        while index < bytes.len()
+            && (bytes[index].is_ascii_digit() || bytes[index] == b'_' || bytes[index] == b'.')
+        {
+            index += 1;
+        }
+        if index < bytes.len() && (bytes[index] == b'e' || bytes[index] == b'E') {
+            let mut cursor = index + 1;
+            if cursor < bytes.len() && (bytes[cursor] == b'+' || bytes[cursor] == b'-') {
+                cursor += 1;
+            }
+            if cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                while cursor < bytes.len() && (bytes[cursor].is_ascii_digit() || bytes[cursor] == b'_') {
+                    cursor += 1;
+                }
+                index = cursor;
             }
         }
     }
-    if out.contains('.') || out.contains('e') || out.contains('E') {
-        if let Some(index) = out.find('f') {
-            out.insert(index + 1, 'f');
-        } else if !out.contains('f')
-            && !out.contains('F')
-            && !out.contains('d')
-            && !out.contains('D')
-        {
-            // A plain decimal literal is already a Java double.
-        }
+    let rest = &text[index..];
+    if NUMERIC_SUFFIXES.contains(&rest) {
+        (&text[..index], Some(rest))
+    } else {
+        (text, None)
     }
-    out
+}
+
+fn suffix_semantic(suffix: &str) -> Option<Sem> {
+    Some(match suffix {
+        "usize" => Sem::Usize,
+        "isize" => Sem::Isize,
+        "i64" => Sem::I64,
+        "u64" => Sem::U64,
+        "i32" => Sem::I32,
+        "u32" => Sem::U32,
+        "i16" => Sem::I16,
+        "u16" => Sem::U16,
+        "i8" => Sem::I8,
+        "u8" => Sem::U8,
+        "f64" => Sem::F64,
+        "f32" => Sem::F32,
+        _ => return None,
+    })
 }
 
 fn primitive_java(name: &str) -> Option<&'static str> {
@@ -241,16 +285,99 @@ fn tuple_type(parts: &[String]) -> Result<String, BackendError> {
     }
 }
 
-fn tuple_ctor(parts: &[String]) -> String {
+fn tuple_ctor(parts: &[String]) -> Result<String, BackendError> {
     match parts.len() {
-        0 => "AstraUnit.INSTANCE".to_owned(),
-        1 => format!("new AstraTuple1<{}>", parts[0]),
-        2 => format!("new AstraTuple2<{}, {}>", parts[0], parts[1]),
-        3 => format!("new AstraTuple3<{}, {}, {}>", parts[0], parts[1], parts[2]),
-        _ => format!(
+        0 => Ok("AstraUnit.INSTANCE".to_owned()),
+        1 => Ok(format!("new AstraTuple1<{}>", parts[0])),
+        2 => Ok(format!("new AstraTuple2<{}, {}>", parts[0], parts[1])),
+        3 => Ok(format!("new AstraTuple3<{}, {}, {}>", parts[0], parts[1], parts[2])),
+        4 => Ok(format!(
             "new AstraTuple4<{}, {}, {}, {}>",
             parts[0], parts[1], parts[2], parts[3]
-        ),
+        )),
+        _ => Err(BackendError::new(
+            "NS8021",
+            "tuples with more than four elements are not supported by the Java backend",
+        )),
+    }
+}
+
+/// Nested runtime classes and generated entry points may not be redefined by
+/// user items; a collision would either shadow the runtime or fail javac.
+const RESERVED_JAVA_NAMES: &[&str] = &[
+    "AstraUnit",
+    "AstraOption",
+    "AstraResult",
+    "AstraParseIntError",
+    "AstraOverflowError",
+    "AstraSliceError",
+    "AstraChannelError",
+    "AstraTaskError",
+    "AstraPropagate",
+    "AstraList",
+    "AstraMap",
+    "AstraTuple1",
+    "AstraTuple2",
+    "AstraTuple3",
+    "AstraTuple4",
+    "AstraRange",
+    "String",
+    "astra_main",
+];
+
+fn declared_name(item: &Item) -> Option<&str> {
+    Some(match &item.kind {
+        ItemKind::Function(function) => &function.name,
+        ItemKind::Struct(declaration) => &declaration.name,
+        ItemKind::Enum(declaration) => &declaration.name,
+        ItemKind::Constant(declaration) => &declaration.name,
+        ItemKind::TypeAlias(declaration) => &declaration.name,
+        ItemKind::ForeignModule(declaration) => &declaration.name,
+        ItemKind::Export(export) => match &export.form {
+            astra_core::ast::ExportForm::DefaultFunction(function) => &function.name,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// Finds `main` declarations at the top level, behind `export default fn`,
+/// and inside scoped item blocks, so all entry points get validated.
+fn main_functions(items: &[Item]) -> Vec<&astra_core::ast::FunctionDecl> {
+    let mut out = Vec::new();
+    for item in items {
+        match &item.kind {
+            ItemKind::Function(function) if function.name == "main" => out.push(function),
+            ItemKind::Export(export) => {
+                if let astra_core::ast::ExportForm::DefaultFunction(function) = &export.form {
+                    if function.name == "main" {
+                        out.push(function);
+                    }
+                }
+            }
+            ItemKind::ScopedItems(scoped) => out.extend(main_functions(&scoped.items)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn check_reserved_names(items: &[Item], class_name: &str, rejects: &mut Vec<BackendError>) {
+    for item in items {
+        if let Some(name) = declared_name(item) {
+            let rendered = ident(name);
+            if rendered == class_name || RESERVED_JAVA_NAMES.contains(&rendered.as_str()) {
+                rejects.push(BackendError::new(
+                    "NS8021",
+                    format!(
+                        "name '{name}' collides with a reserved Java runtime name or the module class"
+                    ),
+                ));
+            }
+        }
+        if let ItemKind::ScopedItems(scoped) = &item.kind {
+            check_reserved_names(&scoped.items, class_name, rejects);
+        }
     }
 }
 
@@ -278,6 +405,9 @@ struct Emitter<'a> {
     in_result_fn: bool,
     current_return: String,
     bindings: Vec<HashMap<String, String>>,
+    /// Visible local variables (already rendered to Java names) with their
+    /// declared Java types. Helper methods pass these in as parameters.
+    locals: Vec<HashMap<String, String>>,
     class_name: String,
 }
 
@@ -299,6 +429,9 @@ impl<'a> Emitter<'a> {
         let mut type_aliases = BTreeMap::new();
         let mut foreign_modules = BTreeSet::new();
         let mut foreign_functions = BTreeSet::new();
+        let mut rejects = Vec::new();
+        let class_name = module_stem(&module.name);
+        check_reserved_names(&module.ast.items, &class_name, &mut rejects);
         for item in &module.ast.items {
             match &item.kind {
                 ItemKind::Struct(decl) => {
@@ -320,8 +453,9 @@ impl<'a> Emitter<'a> {
                     for variant in &decl.variants {
                         if let Some(fields) = &variant.fields {
                             if !fields.is_empty() {
-                                let class_name = format!("{}_{}", decl.name, variant.name);
-                                let qualified = format!("{}.{}", decl.name, class_name);
+                                let class_name =
+                                    format!("{}_{}", ident(&decl.name), ident(&variant.name));
+                                let qualified = format!("{}.{}", ident(&decl.name), class_name);
                                 payload_enums.insert(decl.name.clone());
                                 payload_classes.insert(
                                     format!("{}.{}", decl.name, variant.name),
@@ -373,12 +507,13 @@ impl<'a> Emitter<'a> {
             foreign_modules,
             foreign_functions,
             helpers: Vec::new(),
-            rejects: Vec::new(),
+            rejects,
             temporaries: 0,
             in_result_fn: false,
             current_return: "void".to_owned(),
             bindings: Vec::new(),
-            class_name: module_stem(&module.name),
+            locals: vec![HashMap::new()],
+            class_name,
         }
     }
 
@@ -515,7 +650,10 @@ impl<'a> Emitter<'a> {
             ),
             Sem::Tuple(elements) => {
                 let parts: Vec<String> = elements.iter().map(|t| self.semantic_type(t)).collect();
-                tuple_type(&parts).unwrap_or_else(|_| "Object".to_owned())
+                match tuple_type(&parts) {
+                    Ok(value) => value,
+                    Err(error) => self.reject("NS8021", error.message),
+                }
             }
             Sem::Named(name, args) => {
                 if let Some(error) = builtin_error(name) {
@@ -565,10 +703,99 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn literal(&mut self, literal: &Literal) -> String {
+    /// Emits a numeric literal with the width and signedness recorded by the
+    /// checker (falling back to the textual suffix). Out-of-range literals are
+    /// rejected instead of silently changing value.
+    fn numeric_literal(&mut self, text: &str, semantic: Option<&Sem>, floating: bool) -> String {
+        let (body, suffix) = split_numeric_suffix(text);
+        let ty = semantic
+            .filter(|ty| ty.is_numeric())
+            .cloned()
+            .or_else(|| suffix.and_then(suffix_semantic))
+            .unwrap_or(if floating { Sem::F64 } else { Sem::I32 });
+        let raw = body.replace('_', "");
+        if floating || ty.is_float() {
+            return match raw.parse::<f64>() {
+                Ok(value)
+                    if value.is_finite()
+                        && (ty != Sem::F32 || value.abs() <= f32::MAX as f64) =>
+                {
+                    if ty == Sem::F32 {
+                        format!("{raw}f")
+                    } else {
+                        raw
+                    }
+                }
+                _ => self.reject(
+                    "NS8021",
+                    format!("numeric literal '{text}' is out of range for {ty:?}"),
+                ),
+            };
+        }
+        let (radix, digits) = if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X"))
+        {
+            (16u32, hex)
+        } else if let Some(binary) = raw.strip_prefix("0b").or_else(|| raw.strip_prefix("0B")) {
+            (2u32, binary)
+        } else {
+            (10u32, raw.as_str())
+        };
+        let Ok(value) = u128::from_str_radix(digits, radix) else {
+            return self.reject(
+                "NS8021",
+                format!("numeric literal '{text}' could not be parsed"),
+            );
+        };
+        let max = match ty {
+            Sem::I8 => i8::MAX as u128,
+            Sem::I16 => i16::MAX as u128,
+            Sem::I32 => i32::MAX as u128,
+            Sem::I64 => i64::MAX as u128,
+            Sem::U8 => u8::MAX as u128,
+            Sem::U16 => u16::MAX as u128,
+            Sem::U32 => u32::MAX as u128,
+            Sem::U64 => u64::MAX as u128,
+            Sem::Usize => u64::MAX as u128,
+            Sem::Isize => i64::MAX as u128,
+            _ => u128::MAX,
+        };
+        if value > max {
+            return self.reject(
+                "NS8021",
+                format!("numeric literal '{text}' is out of range for {ty:?}"),
+            );
+        }
+        // `u32`, `u64`, and signed 64-bit values map to Java `long`. Values
+        // above Long.MAX_VALUE must use Java's hex-long form.
+        let wide = matches!(ty, Sem::U32 | Sem::I64 | Sem::U64 | Sem::Usize | Sem::Isize);
+        if value > i64::MAX as u128 {
+            return format!("0x{value:X}L");
+        }
+        if wide {
+            return match radix {
+                16 => format!("0x{digits}L"),
+                2 => format!("0b{digits}L"),
+                _ => format!("{value}L"),
+            };
+        }
+        let rendered = match radix {
+            16 => format!("0x{digits}"),
+            2 => format!("0b{digits}"),
+            _ => value.to_string(),
+        };
+        // Java needs an explicit narrowing cast to box a numeric literal into
+        // `Byte`/`Short`; source literals for `i8`/`i16` are checked as such.
+        match ty {
+            Sem::I8 => format!("((byte) ({rendered}))"),
+            Sem::I16 => format!("((short) ({rendered}))"),
+            _ => rendered,
+        }
+    }
+
+    fn literal(&mut self, literal: &Literal, semantic: Option<&Sem>) -> String {
         match literal {
-            Literal::Integer(text) => numeric_literal(text),
-            Literal::Float(text) => numeric_literal(text),
+            Literal::Integer(text) => self.numeric_literal(text, semantic, false),
+            Literal::Float(text) => self.numeric_literal(text, semantic, true),
             Literal::String(text) => string_literal(text),
             Literal::Bytes(values) => format!(
                 "bytes({})",
@@ -599,13 +826,23 @@ impl<'a> Emitter<'a> {
             }
         }
         match &expression.kind {
-            ExprKind::Literal(literal) => self.literal(literal),
+            ExprKind::Literal(literal) => {
+                let ty = self.type_of(expression);
+                self.literal(literal, ty.as_ref())
+            }
             ExprKind::Identifier(name) => ident(name),
             ExprKind::Unary { operator, operand } => {
                 let operand = self.expression(operand);
-                match operator {
+                let result = match operator {
                     UnaryOp::Negate => format!("(-({operand}))"),
-                    UnaryOp::Not => format!("(!({operand}))"),
+                    UnaryOp::Not => return format!("(!({operand}))"),
+                };
+                // Java promotes byte/short operands to int; restore the narrow
+                // type so the result still fits the checker's `i8`/`i16`.
+                match self.type_of(expression) {
+                    Some(Sem::I8) => format!("((byte) ({result}))"),
+                    Some(Sem::I16) => format!("((short) ({result}))"),
+                    _ => result,
                 }
             }
             ExprKind::Binary {
@@ -639,7 +876,34 @@ impl<'a> Emitter<'a> {
                         return format!("!java.util.Objects.equals(({lhs}), ({rhs}))");
                     }
                 };
-                format!("(({lhs}) {symbol} ({rhs}))")
+                let rendered = format!("(({lhs}) {symbol} ({rhs}))");
+                // Arithmetic, bitwise, and shift operators promote `byte` and
+                // `short` to `int` in Java. Cast the result back so it remains
+                // assignable to the checker's narrow integer type.
+                if matches!(
+                    operator,
+                    BinaryOp::Add
+                        | BinaryOp::AddWrap
+                        | BinaryOp::Subtract
+                        | BinaryOp::SubtractWrap
+                        | BinaryOp::Multiply
+                        | BinaryOp::MultiplyWrap
+                        | BinaryOp::Divide
+                        | BinaryOp::DivideWrap
+                        | BinaryOp::Remainder
+                        | BinaryOp::BitAnd
+                        | BinaryOp::BitOr
+                        | BinaryOp::BitXor
+                        | BinaryOp::Shl
+                        | BinaryOp::Shr
+                ) {
+                    match self.type_of(expression) {
+                        Some(Sem::I8) => return format!("((byte) ({rendered}))"),
+                        Some(Sem::I16) => return format!("((short) ({rendered}))"),
+                        _ => {}
+                    }
+                }
+                rendered
             }
             ExprKind::Assign { target, value } => {
                 let rhs = self.expression(value);
@@ -652,7 +916,16 @@ impl<'a> Emitter<'a> {
                 format!("index(({target}), ({index}))")
             }
             ExprKind::Member { target, member } => self.member(target, member),
-            ExprKind::TypeArguments { target, .. } => self.expression(target),
+            ExprKind::TypeArguments { target, arguments } => {
+                if arguments.is_empty() {
+                    self.expression(target)
+                } else {
+                    self.reject(
+                        "NS8021",
+                        "explicit type arguments are not supported by the Java backend",
+                    )
+                }
+            }
             ExprKind::Range {
                 start,
                 end,
@@ -684,7 +957,11 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 let values: Vec<String> = elements.iter().map(|e| self.expression(e)).collect();
-                format!("{}({})", tuple_ctor(&types), values.join(", "))
+                let constructor = match tuple_ctor(&types) {
+                    Ok(value) => value,
+                    Err(error) => self.reject("NS8021", error.message),
+                };
+                format!("{constructor}({})", values.join(", "))
             }
             ExprKind::StructInit { path, fields } => {
                 let name = path.segments.last().map(String::as_str).unwrap_or("");
@@ -696,7 +973,7 @@ impl<'a> Emitter<'a> {
                 then_branch,
                 else_branch,
             } => self.if_expression(condition, then_branch, else_branch.as_ref(), expression),
-            ExprKind::Match { value, arms } => self.match_expression(value, arms),
+            ExprKind::Match { value, arms } => self.match_expression(value, arms, expression),
             ExprKind::Spawn { .. } => self.reject(
                 "NS8021",
                 "spawn is not supported by the Java backend first slice",
@@ -764,53 +1041,82 @@ impl<'a> Emitter<'a> {
 
     fn struct_init(&mut self, name: &str, fields: &[FieldInit]) -> String {
         let ordered = self.struct_fields.get(name).cloned().unwrap_or_default();
-        let rendered: Vec<String> = fields
-            .iter()
-            .map(|field| self.expression(&field.value))
-            .collect();
-        let mut by_name = BTreeMap::new();
-        for (field, value) in fields.iter().zip(rendered.iter()) {
-            by_name.insert(field.name.clone(), value.clone());
+        // Generic arguments come from the checker's annotations on each field
+        // expression, never from guessing at the rendered source text.
+        let mut by_name: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for field in fields {
+            let value = self.expression(&field.value);
+            let ty = self
+                .type_of(&field.value)
+                .map(|ty| self.semantic_type(&ty))
+                .unwrap_or_else(|| "Object".to_owned());
+            by_name.insert(field.name.clone(), (value, ty));
         }
-        let values: Vec<String> = ordered
+        let ordered_values: Vec<(String, String)> = ordered
             .iter()
             .filter_map(|field| by_name.get(field).cloned())
             .collect();
-        let values = if values.len() == rendered.len() {
-            values
+        let rendered = if ordered_values.len() == fields.len() {
+            ordered_values
         } else {
-            rendered
+            by_name.values().cloned().collect()
         };
+        let values: Vec<String> = rendered.iter().map(|(value, _)| value.clone()).collect();
         let parameter_count = self.generic_counts.get(name).copied().unwrap_or(0);
         let generics = if parameter_count == 0 {
             String::new()
         } else {
-            let mut types: Vec<String> = values
-                .iter()
-                .map(|value| match self.infer_expr_type(value) {
-                    Some(ty) => ty,
-                    None => "Object".to_owned(),
-                })
-                .collect();
+            let mut types: Vec<String> = rendered.iter().map(|(_, ty)| ty.clone()).collect();
             types.resize(parameter_count, "Object".to_owned());
             format!("<{}>", types.join(", "))
         };
         format!("new {}{}({})", ident(name), generics, values.join(", "))
     }
 
-    /// Best-effort type used to instantiate generic constructors. Most structs
-    /// in the first slice are non-generic, so `Object` is a safe fallback.
-    fn infer_expr_type(&mut self, rendered: &str) -> Option<String> {
-        if rendered.chars().all(|ch| ch.is_ascii_digit()) {
-            return Some("Integer".to_owned());
+    /// Visible locals are passed into generated helpers so block, map, `if`,
+    /// and `match` expressions can read enclosing bindings. Pattern bindings
+    /// are inlined as expressions by `bound()`, so they need no parameter.
+    fn helper_captures(&self) -> (String, String) {
+        let mut merged: BTreeMap<String, String> = BTreeMap::new();
+        for scope in &self.locals {
+            for (name, ty) in scope {
+                merged.insert(name.clone(), ty.clone());
+            }
         }
-        if rendered == "true" || rendered == "false" {
-            return Some("Boolean".to_owned());
-        }
-        if rendered.starts_with('"') {
-            return Some("String".to_owned());
-        }
-        None
+        let params = merged
+            .iter()
+            .map(|(name, ty)| format!("{ty} {name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let args = merged.keys().cloned().collect::<Vec<_>>().join(", ");
+        (params, args)
+    }
+
+    fn begin_helper(&mut self, ret: &str) -> HelperContext {
+        let context = HelperContext {
+            index: self.fresh(),
+            params: self.helper_captures().0,
+            args: self.helper_captures().1,
+            previous_result: self.in_result_fn,
+            previous_return: self.current_return.clone(),
+        };
+        // Helper bodies are ordinary methods: a tail return must not be
+        // wrapped in `ok()` just because the enclosing function has effects.
+        self.in_result_fn = false;
+        self.current_return = ret.to_owned();
+        self.locals.push(HashMap::new());
+        context
+    }
+
+    fn end_helper(&mut self, context: HelperContext, ret: &str, body: String) -> String {
+        self.locals.pop();
+        self.in_result_fn = context.previous_result;
+        self.current_return = context.previous_return;
+        self.helpers.push(format!(
+            "    private static {ret} {}({}) {{\n{body}    }}\n",
+            context.index, context.params
+        ));
+        format!("{}({})", context.index, context.args)
     }
 
     fn map_literal(&mut self, entries: &[MapEntry], expression: &Expr) -> String {
@@ -819,7 +1125,7 @@ impl<'a> Emitter<'a> {
             .map(|ty| self.semantic_type(&ty))
             .filter(|value| value.starts_with("AstraMap<"))
             .unwrap_or_else(|| "AstraMap<Object, Object>".to_owned());
-        let index = self.fresh();
+        let context = self.begin_helper(&ret);
         let mut body = format!("    {ret} map = new {ret}();\n");
         for entry in entries {
             let key = self.expression(&entry.key);
@@ -827,15 +1133,22 @@ impl<'a> Emitter<'a> {
             body.push_str(&format!("    map.insert(({key}), ({value}));\n"));
         }
         body.push_str("    return map;\n");
-        self.helpers.push(format!(
-            "    private static {ret} {index}() {{\n{body}    }}\n"
-        ));
-        format!("{index}()")
+        self.end_helper(context, &ret, body)
+    }
+
+    /// Unit-typed helper expressions emit statements rather than `return`ing
+    /// a Java `void` value.
+    fn helper_return_kind(&mut self, expression: &Expr) -> String {
+        if matches!(self.type_of(expression), Some(Sem::Unit | Sem::Never)) {
+            "void".to_owned()
+        } else {
+            self.helper_return_type(expression)
+        }
     }
 
     fn block_helper(&mut self, block: &astra_core::ast::Block, expression: &Expr) -> String {
-        let ret = self.helper_return_type(expression);
-        let index = self.fresh();
+        let ret = self.helper_return_kind(expression);
+        let context = self.begin_helper(&ret);
         let mut body = String::new();
         let last = block.statements.len().saturating_sub(1);
         for (position, statement) in block.statements.iter().enumerate() {
@@ -845,10 +1158,7 @@ impl<'a> Emitter<'a> {
             body.push_str(&pad(2));
             body.push_str("return null;\n");
         }
-        self.helpers.push(format!(
-            "    private static {ret} {index}() {{\n{body}    }}\n"
-        ));
-        format!("{index}()")
+        self.end_helper(context, &ret, body)
     }
 
     fn helper_return_type(&mut self, expression: &Expr) -> String {
@@ -929,8 +1239,8 @@ impl<'a> Emitter<'a> {
             let else_value = self.expression(else_expr);
             return format!("(({condition}) ? ({then_value}) : ({else_value}))");
         }
-        let ret = self.helper_return_type(expression);
-        let index = self.fresh();
+        let ret = self.helper_return_kind(expression);
+        let context = self.begin_helper(&ret);
         let condition = self.expression(condition);
         let mut body = format!("    if ({condition}) {{\n");
         let last = then_branch.statements.len().saturating_sub(1);
@@ -951,26 +1261,50 @@ impl<'a> Emitter<'a> {
             }
             None => {}
         }
-        if ret != "void" {
+        let else_returns = match else_branch {
+            Some(ElseBranch::Block(block)) => returns_value(block),
+            Some(ElseBranch::If(_)) => true,
+            None => false,
+        };
+        if ret != "void" && !(returns_value(then_branch) && else_returns) {
             body.push_str("        return null;\n");
         }
         body.push_str("    }\n");
-        self.helpers.push(format!(
-            "    private static {ret} {index}() {{\n{body}    }}\n"
-        ));
-        format!("{index}()")
+        self.end_helper(context, &ret, body)
     }
 
     /// Emits a Java switch expression when every arm is a constant pattern,
     /// otherwise a nested ternary chain with `instanceof` tests.
-    fn match_expression(&mut self, value: &Expr, arms: &[astra_core::ast::MatchArm]) -> String {
+    fn match_expression(
+        &mut self,
+        value: &Expr,
+        arms: &[astra_core::ast::MatchArm],
+        expression: &Expr,
+    ) -> String {
         let scrutinee = self.expression(value);
-        let scrutinee_type = self.type_of(value).map(|ty| self.semantic_type(&ty));
+        let scrutinee_sem = self.type_of(value);
+        let scrutinee_type = scrutinee_sem.as_ref().map(|ty| self.semantic_type(ty));
         let mut tests: Vec<MatchTest> = Vec::new();
         for arm in arms {
-            tests.push(self.match_test(&arm.pattern, &scrutinee, scrutinee_type.as_deref()));
+            tests.push(self.match_test(
+                &arm.pattern,
+                &scrutinee,
+                scrutinee_type.as_deref(),
+                scrutinee_sem.as_ref(),
+            ));
         }
-        let all_constant = !tests.is_empty()
+        // Java switch selectors only accept int-like, String, char, and plain
+        // enum values. Booleans, floats, 64-bit integers, and payload enums
+        // (mapped to Object) use the instanceof/`Objects.equals` chain below.
+        let switchable = match scrutinee_sem.as_ref() {
+            Some(Sem::I32 | Sem::U8 | Sem::U16 | Sem::Char | Sem::Str) => true,
+            Some(Sem::Named(name, _)) => {
+                self.type_names.contains(name) && !self.payload_enums.contains(name)
+            }
+            _ => false,
+        };
+        let all_constant = switchable
+            && !tests.is_empty()
             && tests
                 .iter()
                 .all(|test| test.switch_label.is_some() || test.catch_all);
@@ -992,33 +1326,50 @@ impl<'a> Emitter<'a> {
                 body.push_str(";\n");
             }
             if !tests.iter().any(|test| test.catch_all) {
-                body.push_str("    default -> panic(\"non-exhaustive match\") ;\n");
+                body.push_str("    default -> throw new AssertionError(\"non-exhaustive match\");\n");
             }
             body.push('}');
             return format!("({body})");
         }
-        let mut out = String::new();
-        let mut opened = 0usize;
+        // Use a real helper so non-exhaustive chains can throw with a stable
+        // error instead of leaking an Object-typed `panic(...)` expression.
+        // A match used as a statement has unit type and emits plain statements.
+        let ret = self.helper_return_kind(expression);
+        let context = self.begin_helper(&ret);
+        let mut body = String::new();
         let mut has_catch_all = false;
         for (index, test) in tests.iter().enumerate() {
             self.bindings.push(test.bindings.clone());
             let rendered = self.arm_body(&arms[index].body);
             self.bindings.pop();
+            let rendered = if ret == "void" {
+                format!("        {rendered};\n")
+            } else {
+                format!("        return ({rendered});\n")
+            };
             if test.catch_all {
-                out.push_str(&rendered);
                 has_catch_all = true;
+                if index == 0 {
+                    body.push_str(&rendered);
+                } else {
+                    body.push_str("    else {\n");
+                    body.push_str(&rendered);
+                    body.push_str("    }\n");
+                }
                 break;
             }
-            out.push_str(&format!("(({}) ? ({}) : ", test.condition, rendered));
-            opened += 1;
+            if index == 0 {
+                body.push_str(&format!("    if ({}) {{\n", test.condition));
+            } else {
+                body.push_str(&format!("    else if ({}) {{\n", test.condition));
+            }
+            body.push_str(&rendered);
+            body.push_str("    }\n");
         }
         if !has_catch_all {
-            out.push_str("panic(\"non-exhaustive match\")");
+            body.push_str("    throw new AssertionError(\"non-exhaustive match\");\n");
         }
-        for _ in 0..opened {
-            out.push(')');
-        }
-        format!("({out})")
+        self.end_helper(context, &ret, body)
     }
 
     fn arm_body(&mut self, body: &MatchArmBody) -> String {
@@ -1039,6 +1390,7 @@ impl<'a> Emitter<'a> {
         pattern: &Pattern,
         scrutinee: &str,
         scrutinee_type: Option<&str>,
+        scrutinee_sem: Option<&Sem>,
     ) -> MatchTest {
         let cast = scrutinee_type.unwrap_or("Object");
         match &pattern.kind {
@@ -1059,7 +1411,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             PatternKind::Literal(literal) => {
-                let value = self.literal(literal);
+                let value = self.literal(literal, scrutinee_sem);
                 MatchTest {
                     condition: format!("java.util.Objects.equals(({scrutinee}), ({value}))"),
                     bindings: HashMap::new(),
@@ -1070,14 +1422,17 @@ impl<'a> Emitter<'a> {
             PatternKind::Tuple(patterns) => {
                 let mut bindings = HashMap::new();
                 let parts = vec!["Object".to_owned(); patterns.len()];
-                let tuple_class = tuple_type(&parts).unwrap_or_else(|_| "AstraUnit".to_owned());
+                let tuple_class = match tuple_type(&parts) {
+                    Ok(value) => value,
+                    Err(error) => self.reject("NS8021", error.message),
+                };
                 let mut condition = format!("({scrutinee}) instanceof {tuple_class}");
                 for (index, inner) in patterns.iter().enumerate() {
                     let field = format!("(({}) ({scrutinee}))._{index}", cast);
                     if let PatternKind::Identifier(name) = &inner.kind {
                         bindings.insert(name.clone(), field);
                     } else {
-                        let nested = self.match_test(inner, &field, None);
+                        let nested = self.match_test(inner, &field, None, None);
                         condition.push_str(&format!(" && ({})", nested.condition));
                         bindings.extend(nested.bindings);
                     }
@@ -1091,14 +1446,14 @@ impl<'a> Emitter<'a> {
             }
             PatternKind::Constructor { path, arguments } => {
                 let name = path.segments.last().map(String::as_str).unwrap_or("");
-                let cast = if cast == "Object" {
-                    match name {
-                        "Some" => "AstraOption<Object>".to_owned(),
-                        "Ok" | "Err" => "AstraResult<Object, Object>".to_owned(),
-                        _ => cast.to_owned(),
-                    }
-                } else {
-                    cast.to_owned()
+                // The checker may annotate an effectful call with its inner
+                // type even though Java carries an AstraResult value, so use
+                // the runtime class whenever the rendered type is not already
+                // the right Option/Result shape.
+                let cast = match name {
+                    "Some" if !cast.starts_with("AstraOption") => "AstraOption".to_owned(),
+                    "Ok" | "Err" if !cast.starts_with("AstraResult") => "AstraResult".to_owned(),
+                    _ => cast.to_owned(),
                 };
                 let (condition, bindings) = match name {
                     "Some" => (
@@ -1160,14 +1515,19 @@ impl<'a> Emitter<'a> {
                         catch_all: false,
                     }
                 } else {
+                    // When the selector is `Object` (a payload enum), an
+                    // unqualified enum constant would not resolve as a label.
+                    let label = if cast == "Object" {
+                        format!("{}.{}", ident(enum_name), ident(variant))
+                    } else {
+                        ident(variant)
+                    };
                     MatchTest {
                         condition: format!(
-                            "java.util.Objects.equals(({scrutinee}), {}.{})",
-                            ident(enum_name),
-                            ident(variant)
+                            "java.util.Objects.equals(({scrutinee}), {label})"
                         ),
                         bindings: HashMap::new(),
-                        switch_label: Some(ident(variant)),
+                        switch_label: Some(label),
                         catch_all: false,
                     }
                 }
@@ -1177,7 +1537,15 @@ impl<'a> Emitter<'a> {
 
     fn call(&mut self, callee: &Expr, arguments: &[Expr]) -> String {
         let callee = match &callee.kind {
-            ExprKind::TypeArguments { target, .. } => target.as_ref(),
+            ExprKind::TypeArguments { target, arguments } => {
+                if !arguments.is_empty() {
+                    self.reject(
+                        "NS8021",
+                        "explicit type arguments are not supported by the Java backend",
+                    );
+                }
+                target.as_ref()
+            }
             _ => callee,
         };
         let rendered: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
@@ -1253,11 +1621,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn method_call(&mut self, target: &Expr, member: &str, args: &[String]) -> String {
+        let target_sem = self.type_of(target);
         let target = self.expression(target);
         let first = args.first().cloned().unwrap_or_default();
         let second = args.get(1).cloned().unwrap_or_default();
         match member {
             "len" => format!("len(({target}))"),
+            "char_count" => format!("charCount(({target}))"),
             "slice" => {
                 if args.len() != 2 {
                     return self.reject("NS8021", "slice expects two bounds");
@@ -1265,23 +1635,95 @@ impl<'a> Emitter<'a> {
                 format!("slice(({target}), ({first}), ({second}))")
             }
             "chars" => format!("chars(({target}))"),
-            "char_count" => format!("charCount(({target}))"),
             "bytes" => format!("bytes(({target}))"),
-            "byte_at" => format!("byteAt(({target}), ({first}))"),
-            "char_at" => format!("charAt(({target}), ({first}))"),
+            "is_empty" => match target_sem.as_ref() {
+                Some(Sem::Str) | Some(Sem::Bytes) => format!("isEmpty(({target}))"),
+                Some(Sem::Array(_))
+                | Some(Sem::Slice(_))
+                | Some(Sem::FixedArray(_, _))
+                | Some(Sem::Map(_, _)) => format!("({target}).isEmpty()"),
+                _ => self.reject("NS8021", "is_empty requires a string, bytes, array, or map receiver"),
+            },
+            "byte_at" => {
+                if args.len() != 1 {
+                    return self.reject("NS8021", "byte_at expects one index");
+                }
+                format!("byteAt(({target}), ({first}))")
+            }
+            "char_at" => {
+                if args.len() != 1 {
+                    return self.reject("NS8021", "char_at expects one index");
+                }
+                format!("charAt(({target}), ({first}))")
+            }
             "to_int" => format!("parseInt(({target}))"),
-            "checked_add" => format!("checkedAdd(({target}), ({first}))"),
-            "checked_sub" => format!("checkedSub(({target}), ({first}))"),
-            "wrapping_add" => format!("(({target}) + ({first}))"),
-            "wrapping_sub" => format!("(({target}) - ({first}))"),
+            "is_some" => format!("({target}).isSome()"),
+            "is_none" => format!("({target}).isNone()"),
+            "unwrap" => format!("({target}).unwrap()"),
+            "unwrap_or" => {
+                if args.len() != 1 {
+                    return self.reject("NS8021", "unwrap_or expects one fallback");
+                }
+                format!("({target}).unwrapOr(({first}))")
+            }
+            "is_ok" => format!("({target}).isOk()"),
+            "is_err" => format!("({target}).isErr()"),
+            "error" => format!("({target}).errorValue()"),
+            "checked_add" | "checked_sub" | "checked_mul" | "checked_div" => {
+                if args.len() != 1 {
+                    return self.reject("NS8021", "checked integer methods expect one operand");
+                }
+                let helper = match member {
+                    "checked_add" => "checkedAdd",
+                    "checked_sub" => "checkedSub",
+                    "checked_mul" => "checkedMul",
+                    _ => "checkedDiv",
+                };
+                format!("{helper}(({target}), ({first}))")
+            }
+            "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_div" => {
+                if args.len() != 1 {
+                    return self.reject("NS8021", "wrapping integer methods expect one operand");
+                }
+                let helper = match member {
+                    "wrapping_add" => "wrappingAdd",
+                    "wrapping_sub" => "wrappingSub",
+                    "wrapping_mul" => "wrappingMul",
+                    _ => "wrappingDiv",
+                };
+                format!("{helper}(({target}), ({first}))")
+            }
             "push" => format!("({target}).push(({first}))"),
             "pop" => format!("({target}).pop()"),
             "insert" => format!("({target}).insert(({first}), ({second}))"),
-            "get" => format!("({target}).get(({first}))"),
+            "get" => {
+                if args.len() != 1 {
+                    return self.reject("NS8021", "get expects one key or index");
+                }
+                match target_sem.as_ref() {
+                    Some(Sem::Array(_)) | Some(Sem::Slice(_)) | Some(Sem::FixedArray(_, _)) => {
+                        format!("({target}).optionGet(({first}))")
+                    }
+                    Some(Sem::Map(_, _)) => format!("({target}).get(({first}))"),
+                    _ => self.reject("NS8021", "get requires an array or map receiver"),
+                }
+            }
             "remove" => format!("({target}).remove(({first}))"),
             "clear" => format!("({target}).clear()"),
-            "contains_key" => format!("({target}).containsKey(({first}))"),
-            _ => format!("({target}).{}({})", ident(member), args.join(", ")),
+            "contains" | "contains_key" => {
+                if args.len() != 1 {
+                    return self.reject("NS8021", "contains expects one key");
+                }
+                if matches!(target_sem.as_ref(), Some(Sem::Map(_, _))) {
+                    format!("({target}).containsKey(({first}))")
+                } else {
+                    self.reject("NS8021", "contains requires a map receiver")
+                }
+            }
+            _ => self.reject(
+                "NS8021",
+                format!("builtin method '{member}' is not supported by the Java backend"),
+            ),
         }
     }
 
@@ -1305,6 +1747,14 @@ impl<'a> Emitter<'a> {
                     .or_else(|| self.type_of(value).map(|ty| self.semantic_type(&ty)))
                     .filter(|ty| ty != "Void" && ty != "void")
                     .unwrap_or_else(|| "var".to_owned());
+                if let Some(scope) = self.locals.last_mut() {
+                    let captured = if declared == "var" {
+                        "Object".to_owned()
+                    } else {
+                        declared.clone()
+                    };
+                    scope.insert(name.clone(), captured);
+                }
                 format!("{prefix}{declared} {name} = ({rendered});\n")
             }
             StmtKind::Return { value } => match value {
@@ -1319,6 +1769,8 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 None if self.in_result_fn => format!("{prefix}return ok(null);\n"),
+                // `-> ()` maps to boxed `Void`, so a bare return needs a value.
+                None if self.current_return == "Void" => format!("{prefix}return null;\n"),
                 None => format!("{prefix}return;\n"),
             },
             StmtKind::Break => format!("{prefix}break;\n"),
@@ -1343,7 +1795,19 @@ impl<'a> Emitter<'a> {
                 body,
             } => {
                 let binding = ident(binding);
-                match &iterable.kind {
+                let binding_type = match self.type_of(iterable).as_ref() {
+                    Some(Sem::Range(inner)) => self.semantic_type(inner),
+                    Some(Sem::Array(inner))
+                    | Some(Sem::Slice(inner))
+                    | Some(Sem::FixedArray(inner, _)) => self.semantic_type(inner),
+                    _ => "Object".to_owned(),
+                };
+                self.locals.push(HashMap::new());
+                self.locals
+                    .last_mut()
+                    .expect("scope just pushed")
+                    .insert(binding.clone(), binding_type);
+                let rendered = match &iterable.kind {
                     ExprKind::Range {
                         start,
                         end,
@@ -1383,7 +1847,9 @@ impl<'a> Emitter<'a> {
                             "{prefix}for (var {binding} : ({iterable})) {{\n{inner}{prefix}}}\n"
                         )
                     }
-                }
+                };
+                self.locals.pop();
+                rendered
             }
             StmtKind::Expr(expression) => {
                 if !tail || !value_context {
@@ -1470,9 +1936,12 @@ impl<'a> Emitter<'a> {
             ),
             ItemKind::Export(export) => match &export.form {
                 astra_core::ast::ExportForm::DefaultFunction(function) => {
-                    self.function(function, false)
+                    self.function(function, function.name == "main")
                 }
-                _ => String::new(),
+                _ => self.reject(
+                    "NS8021",
+                    "export lists, re-exports, and default values are not supported by the Java backend",
+                ),
             },
             ItemKind::Function(function) => self.function(function, function.name == "main"),
             ItemKind::Struct(declaration) => {
@@ -1549,7 +2018,8 @@ impl<'a> Emitter<'a> {
                         if fields.is_empty() {
                             continue;
                         }
-                        let class_name = format!("{}_{}", declaration.name, variant.name);
+                        let class_name =
+                            format!("{}_{}", ident(&declaration.name), ident(&variant.name));
                         let declarations: Vec<String> = fields
                             .iter()
                             .enumerate()
@@ -1593,7 +2063,7 @@ impl<'a> Emitter<'a> {
                 format!(
                     "    public enum {name}{generics} {{\n        {}{}\n{}\n    }}\n",
                     constants.join(",\n        "),
-                    if constants.len() == 1 { "" } else { ";" },
+                    if payloads.is_empty() { "" } else { ";" },
                     payloads
                 )
             }
@@ -1650,6 +2120,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn function(&mut self, function: &astra_core::ast::FunctionDecl, is_main: bool) -> String {
+        if is_main {
+            self.validate_main(function);
+        }
         let name = if is_main {
             "astra_main".to_owned()
         } else {
@@ -1672,6 +2145,14 @@ impl<'a> Emitter<'a> {
         let previous_result = self.in_result_fn;
         self.current_return = return_type.clone();
         self.in_result_fn = !function.error_set.is_empty();
+        self.locals.push(HashMap::new());
+        for parameter in &function.parameters {
+            let ty = self.java_type(&parameter.ty);
+            self.locals
+                .last_mut()
+                .expect("scope just pushed")
+                .insert(ident(&parameter.name), ty);
+        }
         let mut body = self.block(&function.body, 1, return_type != "void");
 
         let fallback = if self.in_result_fn {
@@ -1700,12 +2181,30 @@ impl<'a> Emitter<'a> {
         } else {
             body
         };
+        self.locals.pop();
         self.current_return = previous_return;
         self.in_result_fn = previous_result;
         format!(
             "    public static {return_type} {name}{generics}({}) {{\n{body}    }}\n",
             params.join(", ")
         )
+    }
+
+    fn validate_main(&mut self, function: &astra_core::ast::FunctionDecl) {
+        if !function.parameters.is_empty() {
+            self.reject("NS8021", "main must not take parameters");
+        }
+        if !function.error_set.is_empty() {
+            self.reject("NS8021", "main must not have error effects");
+        }
+        let returns_i32 = matches!(
+            function.return_type.as_ref(),
+            Some(ty) if matches!(&ty.kind, TypeKind::Path(path)
+                if path.segments.last().map(String::as_str) == Some("i32") && path.arguments.is_empty())
+        );
+        if !returns_i32 {
+            self.reject("NS8021", "main must return i32");
+        }
     }
 
     fn emit(mut self) -> Result<GeneratedJava, BackendError> {
@@ -1735,10 +2234,14 @@ impl<'a> Emitter<'a> {
             body.push_str(&self.item(item));
         }
 
-        let has_main = self.module.ast.items.iter().any(
-            |item| matches!(&item.kind, ItemKind::Function(function) if function.name == "main"),
-        );
-        let main_wrapper = if has_main {
+        let mains = main_functions(&self.module.ast.items);
+        if mains.len() > 1 {
+            self.reject("NS8021", "only one main function may be emitted");
+        }
+        for function in &mains {
+            self.validate_main(function);
+        }
+        let main_wrapper = if !mains.is_empty() {
             format!(
                 "    public static void main(String[] args) {{\n        {}.astra_main();\n    }}\n",
                 self.class_name
@@ -1771,6 +2274,14 @@ impl<'a> Emitter<'a> {
             target: TARGET.to_owned(),
         })
     }
+}
+
+struct HelperContext {
+    index: String,
+    params: String,
+    args: String,
+    previous_result: bool,
+    previous_return: String,
 }
 
 struct MatchTest {
@@ -1834,6 +2345,17 @@ fn generic_parameters(parameters: &[String]) -> String {
 
 fn module_stem(name: &str) -> String {
     let last = name.rsplit('.').next().unwrap_or("astra_module");
+    if last.chars().all(|ch| ch.is_ascii_alphanumeric()) && !last.is_empty() {
+        let mut out = last.to_owned();
+        if out.as_bytes()[0].is_ascii_digit() {
+            out.insert(0, 'A');
+        }
+        if is_java_keyword(&out) || is_java_keyword(&out.to_lowercase()) {
+            out.push('_');
+        }
+        return out;
+    }
+    // Non-ASCII or punctuated module names must not collapse onto one another.
     let mut out: String = last
         .chars()
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
@@ -1844,7 +2366,7 @@ fn module_stem(name: &str) -> String {
     if is_java_keyword(&out) || is_java_keyword(&out.to_lowercase()) {
         out.push('_');
     }
-    out
+    format!("{out}_{:016x}", ident_hash(last))
 }
 
 pub fn emit(module: &JavaModule) -> Result<GeneratedJava, BackendError> {

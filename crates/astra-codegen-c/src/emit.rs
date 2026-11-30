@@ -106,6 +106,7 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
             "imports are not supported by the C backend first slice; it emits a single self-contained module",
         ));
     }
+    check_export_as_uniqueness(&module.ast.items)?;
 
     let mut scripts = Vec::new();
     collect_scripts(&module.ast.items, &mut scripts);
@@ -138,6 +139,8 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
         scripts: scripts.clone(),
         linked: false,
         prefix: String::new(),
+        module_stem: module_key_stem(&module.name),
+        generic_fns_by_key: HashMap::new(),
         imports: HashMap::new(),
         namespaces: HashMap::new(),
         default_imports: HashSet::new(),
@@ -194,6 +197,18 @@ pub fn emit_project(
     emit_main: bool,
 ) -> Result<Vec<GeneratedC>, BackendError> {
     use std::collections::HashMap;
+    check_project_export_as_uniqueness(entries)?;
+    // Generic functions declared by each module. A call into an imported
+    // generic cannot be given a stable C symbol in this slice, so the call
+    // sites reject it instead of emitting an undefined reference.
+    let generic_fns_by_key: HashMap<String, HashSet<String>> = entries
+        .iter()
+        .map(|e| {
+            let mut names = HashSet::new();
+            collect_generic_fn_names(&e.module.ast.items, &mut names);
+            (e.key.clone(), names)
+        })
+        .collect();
     // Build a map key -> header filename so each module can include its deps.
     let header_map: HashMap<String, String> = entries
         .iter()
@@ -266,6 +281,8 @@ pub fn emit_project(
             scripts: scripts.clone(),
             linked: true,
             prefix: format!("{stem}_"),
+            module_stem: stem.clone(),
+            generic_fns_by_key: generic_fns_by_key.clone(),
             imports,
             namespaces,
             default_imports,
@@ -366,14 +383,106 @@ fn collect_import_tables(hir: &astra_core::hir::Module) -> ImportTables {
 /// Derives a safe C header stem from a module key.
 /// `"app/math"` â†’ `"app_math"`, `"lib"` â†’ `"lib"`, `"src/main.ns"` â†’ `"src_main"`.
 ///
-/// A trailing `.ns` source extension is stripped before separators are
-/// replaced so CLI file-path keys do not leak a `_ns` suffix into filenames
-/// and symbol prefixes. This must stay in step with the filename stem
-/// computed in `astra-compiler-api`'s `compile_project`.
+/// A trailing `.ns` source extension is stripped before the full identifier
+/// sanitizer runs, so CLI file-path keys do not leak a `_ns` suffix into
+/// filenames and symbol prefixes. Every non-identifier character (including
+/// spaces) becomes an identifier fragment, so module keys cannot inject
+/// invalid C symbols.
+///
+/// NOTE: `astra-compiler-api::compile_project` derives artifact filenames with
+/// a plain `.replace(['/', '.', '-'], "_")` and must be updated to use this
+/// same sanitizer, or `#include` filenames will not match for keys containing
+/// spaces or Unicode.
 fn module_key_stem(key: &str) -> String {
-    key.strip_suffix(".ns")
-        .unwrap_or(key)
-        .replace(['/', '.', '-'], "_")
+    // Full identifier sanitizer: spaces, punctuation and Unicode become safe
+    // C identifier fragments. A plain separator replace would leave spaces in
+    // generated symbol names (`ns_my module_f`), which is not valid C.
+    sanitize(key.strip_suffix(".ns").unwrap_or(key))
+}
+
+/// Names of generic functions declared in an item tree, including scoped items
+/// and `export { fn ... }` forms. Used to reject calls into imported generics.
+fn collect_generic_fn_names(items: &[ast::Item], out: &mut HashSet<String>) {
+    for item in items {
+        match &item.kind {
+            ast::ItemKind::Function(f) => {
+                if !f.type_parameters.is_empty() {
+                    out.insert(f.name.clone());
+                }
+            }
+            ast::ItemKind::ScopedItems(s) => collect_generic_fn_names(&s.items, out),
+            ast::ItemKind::Export(exp) => {
+                if let ast::ExportForm::DefaultFunction(f) = &exp.form
+                    && !f.type_parameters.is_empty()
+                {
+                    out.insert(f.name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Collects every `@export_as` symbol in an item tree.
+fn collect_export_as_symbols(items: &[ast::Item], out: &mut Vec<String>) {
+    for item in items {
+        for attribute in &item.attributes {
+            if let Some(spec) = &attribute.export_as {
+                out.push(spec.symbol.clone());
+            }
+        }
+        if let ast::ItemKind::ScopedItems(s) = &item.kind {
+            collect_export_as_symbols(&s.items, out);
+        }
+    }
+}
+
+/// Validates that no two `@export_as` instantiations claim the same C symbol
+/// within one module. The checker enforces this on checked projects; the
+/// backend repeats it so hand-built `CModule`s cannot emit duplicate symbols.
+fn check_export_as_uniqueness(items: &[ast::Item]) -> Result<(), BackendError> {
+    let mut symbols = Vec::new();
+    collect_export_as_symbols(items, &mut symbols);
+    let mut seen: HashSet<String> = HashSet::new();
+    for symbol in symbols {
+        if symbol.is_empty() {
+            return Err(BackendError::new(
+                "NS8027",
+                "@export_as symbol must not be empty",
+            ));
+        }
+        if !seen.insert(symbol.clone()) {
+            return Err(BackendError::new(
+                "NS8027",
+                format!("export symbol '{symbol}' is declared more than once"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validates `@export_as` uniqueness across a whole project artifact.
+fn check_project_export_as_uniqueness(
+    entries: &[crate::ProjectEntry],
+) -> Result<(), BackendError> {
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for entry in entries {
+        let mut symbols = Vec::new();
+        collect_export_as_symbols(&entry.module.ast.items, &mut symbols);
+        for symbol in symbols {
+            if let Some(owner) = seen.get(&symbol) {
+                return Err(BackendError::new(
+                    "NS8027",
+                    format!(
+                        "export symbol '{symbol}' is claimed by both module '{owner}' and module '{}'",
+                        entry.key
+                    ),
+                ));
+            }
+            seen.insert(symbol, entry.key.clone());
+        }
+    }
+    Ok(())
 }
 
 /// Registers every type declared by a dependency as the using module sees it â€”
@@ -600,6 +709,16 @@ struct Emitter<'a> {
     /// output is unchanged; the module stem in linked builds, so two modules
     /// that each declare `helper` emit distinct symbols.
     prefix: String,
+    /// Unique, sanitized stem derived from this module's project key (from the
+    /// declared module name in a standalone build). Used for header guards and
+    /// script export symbols so otherwise identical module names in different
+    /// files cannot collide.
+    module_stem: String,
+    /// Names of generic functions declared by each module key. A call to a
+    /// generic function imported from another module cannot be lowered to a
+    /// stable C symbol in this slice, so it is rejected before a broken call
+    /// is emitted.
+    generic_fns_by_key: HashMap<String, HashSet<String>>,
     /// Named-import bindings: local name â†’ (dep module key, imported name).
     /// Used to resolve a cross-module call to the dependency's symbol.
     imports: HashMap<String, (String, String)>,
@@ -714,6 +833,20 @@ impl<'a> Emitter<'a> {
     /// The C symbol for a function declared in this module.
     fn fn_symbol(&self, name: &str) -> String {
         format!("ns_{}{}", self.prefix, sanitize(name))
+    }
+
+    /// Rejects a call into a generic function declared by a dependency. Its
+    /// monomorphized symbol (`ns_<dep stem>_<fn>_<types>`) is private to the
+    /// dependency's translation unit; emitting the un-mangled import name
+    /// would leave an undefined symbol at link time. Authors can expose a
+    /// concrete instantiation from the dependency with `@export_as`.
+    fn reject_generic_import(&mut self, dep_key: &str, imported: &str) {
+        self.tcx.rejects.push(reject(
+            "NS8026",
+            format!(
+                "call to generic function '{imported}' imported from module '{dep_key}' is not supported by the C backend; export a concrete instantiation with @export_as in the dependency"
+            ),
+        ));
     }
 
     /// Finds a local generic function declaration by name.
@@ -859,7 +992,18 @@ impl<'a> Emitter<'a> {
                             .map(|(parameter, ty)| (parameter.clone(), to_type(ty)))
                             .collect();
                         let symbol = spec.symbol.clone();
-                        if symbol.is_empty() || self.instantiations.contains_key(&symbol) {
+                        if symbol.is_empty() {
+                            self.tcx.rejects.push(reject(
+                                "NS8027",
+                                "@export_as symbol must not be empty",
+                            ));
+                            continue;
+                        }
+                        if self.instantiations.contains_key(&symbol) {
+                            self.tcx.rejects.push(reject(
+                                "NS8027",
+                                format!("duplicate export symbol '{symbol}'"),
+                            ));
                             continue;
                         }
                         self.instantiations.insert(
@@ -879,6 +1023,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn emit_program(&mut self) {
+        self.validate_scripts();
         self.register_exported_instantiations();
         // The runtime header, typedefs, and prototypes are written *after* the
         // code is emitted: expression emission can ensure derived typedefs
@@ -939,7 +1084,8 @@ impl<'a> Emitter<'a> {
             for s in &self.scripts.clone() {
                 for exp in &s.exports {
                     let (ret_c, params_c) = self.script_export_signature(exp);
-                    let _ = writeln!(self.out, "{ret_c} {}({params_c});", sanitize(&exp.name));
+                    let symbol = self.script_export_symbol(s, &exp.name);
+                    let _ = writeln!(self.out, "{ret_c} {symbol}({params_c});");
                 }
             }
             self.out.push('\n');
@@ -951,6 +1097,7 @@ impl<'a> Emitter<'a> {
     /// includes the dep headers, skips the import-reject guard (already lifted
     /// by `emit_project`), and uses external linkage for functions.
     fn emit_program_linked(&mut self, dep_headers: &[String]) {
+        self.validate_scripts();
         self.register_exported_instantiations();
         // As with `emit_program`: the runtime header, dependency includes,
         // typedefs, and prototypes are written after the code is emitted so
@@ -1016,7 +1163,8 @@ impl<'a> Emitter<'a> {
             for s in &self.scripts.clone() {
                 for exp in &s.exports {
                     let (ret_c, params_c) = self.script_export_signature(exp);
-                    let _ = writeln!(self.out, "{ret_c} {}({params_c});", sanitize(&exp.name));
+                    let symbol = self.script_export_symbol(s, &exp.name);
+                    let _ = writeln!(self.out, "{ret_c} {symbol}({params_c});");
                 }
             }
             self.out.push('\n');
@@ -1028,13 +1176,11 @@ impl<'a> Emitter<'a> {
     /// exported function so that dependent modules can `#include` it.
     fn emit_header(&mut self) -> String {
         let mut h = String::new();
-        let guard = format!(
-            "NS_MOD_{}_H",
-            self.module
-                .name
-                .replace(['.', '-', '/'], "_")
-                .to_uppercase()
-        );
+        // Derive the guard from the module's unique project key (via its
+        // stem), not the user-declared `module.name`: two files may declare
+        // the same name, and their headers would otherwise silently share a
+        // guard, dropping the second header's declarations.
+        let guard = format!("NS_MOD_{}_H", self.module_stem);
         let _ = writeln!(h, "#ifndef {guard}");
         let _ = writeln!(h, "#define {guard}");
         h.push('\n');
@@ -1239,6 +1385,48 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Qualified C symbol for one `@script` export. The module stem and the
+    /// script name keep two modules (or two script blocks) exporting the same
+    /// Astra name from colliding at link time.
+    fn script_export_symbol(&self, script: &ast::ScriptBlock, export_name: &str) -> String {
+        format!(
+            "ns_{}_script_{}_{}",
+            self.module_stem,
+            sanitize(&script.name),
+            sanitize(export_name)
+        )
+    }
+
+    /// Rejects duplicate script names (they would produce the same artifact
+    /// filename) and duplicate export names inside one script block.
+    fn validate_scripts(&mut self) {
+        let scripts = self.scripts.clone();
+        let mut names: HashSet<&str> = HashSet::new();
+        for script in &scripts {
+            if !names.insert(script.name.as_str()) {
+                self.tcx.rejects.push(reject(
+                    "NS8027",
+                    format!(
+                        "duplicate @script name '{}' in module '{}'",
+                        script.name, self.module.name
+                    ),
+                ));
+            }
+            let mut exports: HashSet<&str> = HashSet::new();
+            for export in &script.exports {
+                if !exports.insert(export.name.as_str()) {
+                    self.tcx.rejects.push(reject(
+                        "NS8027",
+                        format!(
+                            "duplicate script export name '{}' in @script '{}'",
+                            export.name, script.name
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
     fn script_export_signature(&mut self, exp: &ast::ScriptExport) -> (String, String) {
         let ret = exp.return_type.as_ref().map(to_type).unwrap_or(Type::Unit);
         let errs: Vec<Type> = exp.error_set.iter().map(path_to_type).collect();
@@ -1276,26 +1464,34 @@ impl<'a> Emitter<'a> {
 
     fn emit_scripts(&mut self) -> Vec<(String, String)> {
         let mut script_sources = Vec::new();
+        // Export signatures and the main translation unit share the same
+        // generated typedefs. A script TU is compiled on its own, so it must
+        // carry the declarations its prototypes name.
+        let typedefs = self.tcx.typedefs.join("\n");
         for s in &self.scripts.clone() {
             let ext = if s.language == "cpp" { "cpp" } else { "c" };
-            let filename = format!("script_{}.{ext}", sanitize(&s.name));
+            // Prefix the artifact with the module stem: two modules with a
+            // `@script:c as math` block would otherwise emit `script_math.c`
+            // twice and overwrite each other.
+            let filename = format!("script_{}_{}.{ext}", self.module_stem, sanitize(&s.name));
             let mut content = String::new();
             if s.language == "cpp" {
                 content.push_str("extern \"C\" {\n");
-                content.push_str(crate::runtime::RUNTIME_HEADER);
-                content.push('\n');
-                content
-                    .push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n\n");
-                for exp in &s.exports {
-                    let (ret_c, params_c) = self.script_export_signature(exp);
-                    let _ = writeln!(content, "{ret_c} {}({params_c});", sanitize(&exp.name));
-                }
+            }
+            content.push_str(crate::runtime::RUNTIME_HEADER);
+            content.push('\n');
+            content.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n\n");
+            if !typedefs.is_empty() {
+                content.push_str(&typedefs);
+                content.push_str("\n\n");
+            }
+            for exp in &s.exports {
+                let (ret_c, params_c) = self.script_export_signature(exp);
+                let symbol = self.script_export_symbol(s, &exp.name);
+                let _ = writeln!(content, "{ret_c} {symbol}({params_c});");
+            }
+            if s.language == "cpp" {
                 content.push_str("}\n\n");
-            } else {
-                content.push_str(crate::runtime::RUNTIME_HEADER);
-                content.push('\n');
-                content
-                    .push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n\n");
             }
             content.push_str(&s.raw_source);
             if !content.ends_with('\n') {
@@ -2846,7 +3042,21 @@ impl<'a> Emitter<'a> {
             BinaryOp::Remainder => "%",
             _ => unreachable!(),
         };
-        if matches!(op, BinaryOp::Divide | BinaryOp::Remainder) || ty.is_float() {
+        if matches!(op, BinaryOp::Divide | BinaryOp::DivideWrap | BinaryOp::Remainder) {
+            // C leaves `MIN / -1` and `MIN % -1` undefined for signed types
+            // (x86 `idiv` traps). Under the wrapping policy, route them
+            // through runtime helpers that return MIN and 0 respectively.
+            if let Some(width) = signed_width(&ty) {
+                let helper = if op == BinaryOp::Remainder {
+                    format!("astra_rem_{width}")
+                } else {
+                    format!("astra_div_{width}")
+                };
+                return format!("{helper}({l}, {r})");
+            }
+            return format!("({l} {sym} {r})");
+        }
+        if ty.is_float() {
             return format!("({l} {sym} {r})");
         }
         // Unsigned integer arithmetic wraps by definition in C.
@@ -2999,6 +3209,14 @@ impl<'a> Emitter<'a> {
                 // Call through a named import: resolve to the dependency's
                 // qualified symbol so the linker sees one external definition.
                 if let Some((dep_key, imported)) = self.imports.get(name).cloned() {
+                    if self
+                        .generic_fns_by_key
+                        .get(&dep_key)
+                        .is_some_and(|names| names.contains(&imported))
+                    {
+                        self.reject_generic_import(&dep_key, &imported);
+                        return "(NS_Unit){0}".into();
+                    }
                     let arg_c = self.args_c(args);
                     let dep_stem = module_key_stem(&dep_key);
                     return format!("ns_{dep_stem}_{}({arg_c})", sanitize(&imported));
@@ -3095,6 +3313,14 @@ impl<'a> Emitter<'a> {
                         _ => {
                             // Namespace-import call: `alias.fn(...)`.
                             if let Some(dep_key) = self.namespaces.get(owner).cloned() {
+                                if self
+                                    .generic_fns_by_key
+                                    .get(&dep_key)
+                                    .is_some_and(|names| names.contains(member.as_str()))
+                                {
+                                    self.reject_generic_import(&dep_key, member);
+                                    return "(NS_Unit){0}".into();
+                                }
                                 let arg_c = self.args_c(args);
                                 let dep_stem = module_key_stem(&dep_key);
                                 return format!("ns_{dep_stem}_{}({arg_c})", sanitize(member));
@@ -3104,7 +3330,15 @@ impl<'a> Emitter<'a> {
                                 return self.enum_variant_c(owner, member, args);
                             }
                             // Inline script export call: `<script>.<func>(...)`.
-                            if self.scripts.iter().any(|s| s.name == *owner) {
+                            // The C symbol carries the module and script stems,
+                            // matching the prototype emitted in the main TU and
+                            // the definition in the generated script TU.
+                            let script_export = self
+                                .scripts
+                                .iter()
+                                .find(|s| s.name == *owner)
+                                .map(|s| self.script_export_symbol(s, member));
+                            if let Some(script_symbol) = script_export {
                                 // Managed arguments are borrowed pointers for the foreign frame
                                 // (GC-001 Â§5.9): register them as roots for the duration of the
                                 // call so a collection triggered inside the opaque body cannot
@@ -3144,8 +3378,7 @@ impl<'a> Emitter<'a> {
                                     if matches!(call_ty, Type::Unit) {
                                         let _ = writeln!(
                                             self.pre,
-                                            "    {}({arg_c});",
-                                            sanitize(member)
+                                            "    {script_symbol}({arg_c});"
                                         );
                                         let _ = writeln!(
                                             self.pre,
@@ -3157,8 +3390,7 @@ impl<'a> Emitter<'a> {
                                     let result_tmp = self.fresh_id("script_ret");
                                     let _ = writeln!(
                                         self.pre,
-                                        "    {call_c_ty} {result_tmp} = {}({arg_c});",
-                                        sanitize(member)
+                                        "    {call_c_ty} {result_tmp} = {script_symbol}({arg_c});"
                                     );
                                     let _ =
                                         writeln!(self.pre, "    astra_gc_scope_exit({scope_var});");
@@ -3167,7 +3399,7 @@ impl<'a> Emitter<'a> {
                                     }
                                     return result_tmp;
                                 }
-                                return format!("{}({arg_c})", sanitize(member));
+                                return format!("{script_symbol}({arg_c})");
                             }
                         }
                     }
@@ -5395,6 +5627,7 @@ fn signed_width(ty: &Type) -> Option<&'static str> {
         Type::I16 => Some("i16"),
         Type::I32 => Some("i32"),
         Type::I64 => Some("i64"),
+        Type::Isize => Some("isize"),
         _ => None,
     }
 }
@@ -5407,6 +5640,7 @@ fn int_min_literal(ty: &Type) -> Option<&'static str> {
         Type::I16 => Some("INT16_MIN"),
         Type::I32 => Some("INT32_MIN"),
         Type::I64 => Some("INT64_MIN"),
+        Type::Isize => Some("INTPTR_MIN"),
         _ => None,
     }
 }

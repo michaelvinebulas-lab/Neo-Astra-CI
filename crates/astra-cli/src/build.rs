@@ -81,10 +81,25 @@ struct HostCompiler {
     family: String,
 }
 
+fn target_arg(args: &[String]) -> Option<&str> {
+    args.iter()
+        .position(|arg| arg == "--target")
+        .and_then(|index| args.get(index + 1))
+        .map(String::as_str)
+}
+
 pub fn cmd_build(args: &[String]) -> ExitCode {
     let options = match parse_args(args) {
         Ok(options) => options,
-        Err(diagnostic) => return emit_failure("(default)", "js", "", *diagnostic, false),
+        Err(diagnostic) => {
+            return emit_failure(
+                target_arg(args).unwrap_or("(default)"),
+                &backend_for_target(target_arg(args)),
+                "",
+                *diagnostic,
+                false,
+            );
+        }
     };
 
     match run_build(&options) {
@@ -1076,13 +1091,29 @@ fn diag(code: &str, message: &str, path: Option<&str>) -> ReportedDiagnostic {
     crate::reported_json(code, "error", message, None, path, None, None)
 }
 
+fn backend_for_target(target: Option<&str>) -> String {
+    match target {
+        Some("c") | Some("native") => "c".to_owned(),
+        Some("ts") => "ts".to_owned(),
+        Some("rust") => "rust".to_owned(),
+        Some("go") => "go".to_owned(),
+        Some("lua") => "lua".to_owned(),
+        Some("ruby") => "ruby".to_owned(),
+        Some("java") => "java".to_owned(),
+        Some("wasm") | Some("wasm-web") | Some("wasm32-web") => "wasm".to_owned(),
+        Some("wasm-wasi") | Some("wasm32-wasi") => "wasm".to_owned(),
+        Some("mc") | Some("mc-x86_64") | Some("mc-aarch64") | Some("native-mc") => "mc".to_owned(),
+        _ => "js".to_owned(),
+    }
+}
+
 fn fatal_report(options: &BuildOptions, diagnostic: ReportedDiagnostic) -> BuildReport {
     BuildReport {
         target: options
             .target
             .clone()
             .unwrap_or_else(|| "(default)".to_owned()),
-        backend: "js".to_owned(),
+        backend: backend_for_target(options.target.as_deref()),
         entry: String::new(),
         output: None,
         diagnostics: vec![diagnostic],

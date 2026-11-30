@@ -802,8 +802,7 @@ const BASE64_VLQ =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 function decodeFirstMappingSegment(mappings) {
-  // Skip the empty generated lines that carry no mappings (the two header
-  // lines), then decode the very first segment of the first mapped line.
+  // The first mapping is on generated line 0 (no header lines are emitted).
   const lines = mappings.split(";");
   const index = lines.findIndex((line) => line.length > 0);
   const first = lines[index].split(",")[0];
@@ -905,8 +904,8 @@ test("@script:ts artifact carries a source map that points back at the .ns body"
     .split("\n")
     .findIndex((line) => line.includes("const prefix"));
   const { generatedLine, sourceLine } = decodeFirstMappingSegment(map.mappings);
-  // Two generated lines of header precede the transpiled body.
-  assert.equal(generatedLine, 2);
+  // The transpiled body starts on generated line 0.
+  assert.equal(generatedLine, 0);
   assert.equal(sourceLine, expectedLine);
 });
 

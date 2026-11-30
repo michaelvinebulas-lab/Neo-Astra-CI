@@ -14,7 +14,9 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
   multi-value `(T, error)` handling is implemented; non-literal patterns are
   also rejected with `NS8021`.
 - Foreign modules emit cgo-style declarations; `io` host helpers map to stdin.
-- 10 structural tests pass (emission, rejects, determinism, tempdir materialization).
+- 21 structural tests pass after hardening (emission, rejects, determinism,
+  presence-aware map helpers, typed constructors, cgo safety, and expression
+  lowering).
 - **Manual gate:** the `go` toolchain is not installed on this host, so emitted
   Go is structurally validated rather than compiled here. NoPM `go:` adapter
   and goroutine/channel lowering are documented as follow-up work, not claimed
@@ -26,8 +28,10 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
   embedded `Astra` runtime (tagged Option/Result, ordered maps, helpers).
 - Arrays/maps are tables; match lowers to an `if`/`elseif` IIFE chain; foreign
   modules become `require` namespaces with `pcall`-style error helpers.
-- 13 structural tests pass. Lua/LuaJIT are not installed, so no runtime
-  execution is claimed. `luarocks:` adapter is follow-up work.
+- 32 structural tests pass after hardening: statement-position control flow,
+  tagged error effects, width-aware arithmetic, pattern guards, map iteration,
+  name hygiene, and nil map values are covered. Lua/LuaJIT are not installed,
+  so no runtime execution is claimed. `luarocks:` adapter is follow-up work.
 
 ## Ruby — `LS-RUBY-*`
 
@@ -35,9 +39,13 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
   struct classes, enum modules, `case`/`when` match, ordered hashes, and
   foreign modules (a raising stub was rejected instead of silently changing
   behaviour). See the [consolidated type maps](LanguageSurfaces-1.4-TypeMaps.md).
-- 24 structural tests pass. Ruby is not installed on this host, so no Ruby
-  execution is claimed. `gem:` adapter and Fiber/Thread lowering are follow-up
-  work.
+- 41 tests pass after hardening: Option/Result-returning helpers, signed
+  wrapping, truncating division, byte-length strings, name hygiene,
+  inference-only type rejection, wildcard-order checks, nominal error classes,
+  and real foreign-module delegation are covered. Ruby 3.4 was installed for
+  this pass, so generated programs are checked with `ruby -c` and executed by
+  the interpreter when available. `gem:` adapter and Fiber/Thread lowering are
+  follow-up work.
 
 ## Java — `LS-JAVA-*`
 
@@ -45,8 +53,10 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
   class with an embedded runtime (`AstraList`, `AstraMap`, `AstraOption`,
   `AstraResult`), nested struct classes, enum payload classes, switch-expression
   match, native declarations for foreign modules, and a Java `main` wrapper.
-- 11 tests pass, including three real `javac` compile checks that produce class
-  files on this host. `maven:` adapter and JNI marshalling are follow-up work.
+- 31 tests pass after hardening, including `javac` compile checks that produce
+  class files on this host. Captured helpers, type-aware literals, builtin
+  signatures, switch eligibility, reserved names, and `main` validation are
+  covered. `maven:` adapter and JNI marshalling are follow-up work.
 
 ## WebAssembly — `LS-WASM-*`
 

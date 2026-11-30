@@ -3674,7 +3674,7 @@ module test.script_c
     }
 
     @impl
-    int32_t mul(int32_t a, int32_t b) {
+    int32_t ns_test_script_c_script_math_mul(int32_t a, int32_t b) {
         return a * b;
     }
 @end
@@ -3700,13 +3700,15 @@ fn calculate(x: i32, y: i32) -> i32 {
     assert!(
         generated
             .source
-            .contains("int32_t mul(int32_t a, int32_t b);"),
-        "missing proto in:\n{}",
+            .contains("int32_t ns_test_script_c_script_math_mul(int32_t a, int32_t b);"),
+        "missing qualified proto in:\n{}",
         generated.source
     );
     assert!(
-        generated.source.contains("mul(v_x, v_y)"),
-        "missing call in:\n{}",
+        generated
+            .source
+            .contains("ns_test_script_c_script_math_mul(v_x, v_y)"),
+        "missing qualified call in:\n{}",
         generated.source
     );
     assert!(
@@ -3716,8 +3718,9 @@ fn calculate(x: i32, y: i32) -> i32 {
     );
     assert_eq!(generated.script_sources.len(), 1);
     let (filename, content) = &generated.script_sources[0];
-    assert_eq!(filename, "script_math.c");
-    assert!(content.contains("int32_t mul(int32_t a, int32_t b)"));
+    assert_eq!(filename, "script_test_script_c_math.c");
+    assert!(content.contains("int32_t ns_test_script_c_script_math_mul(int32_t a, int32_t b);"));
+    assert!(content.contains("int32_t ns_test_script_c_script_math_mul(int32_t a, int32_t b) {"));
     assert_clang_ok(&generated.source);
 }
 
@@ -3733,7 +3736,7 @@ module test.script_c_scope
     }
 
     @impl
-    NS_Str echo(NS_Str s) {
+    NS_Str ns_test_script_c_scope_script_math_echo(NS_Str s) {
         return s;
     }
 @end
@@ -3769,7 +3772,10 @@ fn run(s: str) -> str {
     let src_text = &generated.source;
     let i_enter = src_text.find("astra_gc_scope_enter()").expect("enter");
     let i_root = src_text[i_enter..].find("astra_gc_root(").expect("root") + i_enter;
-    let i_call = src_text[i_enter..].find("echo(").expect("call") + i_enter;
+    let i_call = src_text[i_enter..]
+        .find("ns_test_script_c_scope_script_math_echo(")
+        .expect("call")
+        + i_enter;
     let i_exit = src_text[i_enter..]
         .find("astra_gc_scope_exit(")
         .expect("exit")
@@ -3790,7 +3796,7 @@ module test.script_cpp
     }
 
     @impl
-    int32_t add(int32_t a, int32_t b) {
+    int32_t ns_test_script_cpp_script_native_calc_add(int32_t a, int32_t b) {
         return a + b;
     }
 @end
@@ -3816,19 +3822,24 @@ fn calculate(x: i32, y: i32) -> i32 {
     assert!(
         generated
             .source
-            .contains("int32_t add(int32_t a, int32_t b);"),
-        "missing proto in:\n{}",
+            .contains("int32_t ns_test_script_cpp_script_native_calc_add(int32_t a, int32_t b);"),
+        "missing qualified proto in:\n{}",
         generated.source
     );
     assert!(
-        generated.source.contains("add(v_x, v_y)"),
-        "missing call in:\n{}",
+        generated
+            .source
+            .contains("ns_test_script_cpp_script_native_calc_add(v_x, v_y)"),
+        "missing qualified call in:\n{}",
         generated.source
     );
     assert_eq!(generated.script_sources.len(), 1);
     let (filename, content) = &generated.script_sources[0];
-    assert_eq!(filename, "script_native_calc.cpp");
+    assert_eq!(filename, "script_test_script_cpp_native_calc.cpp");
     assert!(content.contains("extern \"C\""));
+    assert!(content.contains(
+        "int32_t ns_test_script_cpp_script_native_calc_add(int32_t a, int32_t b);"
+    ));
     assert_clang_ok(&generated.source);
 }
 

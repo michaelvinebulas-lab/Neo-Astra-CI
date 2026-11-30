@@ -47,7 +47,10 @@ diagnostics rather than silently degraded.
 
 ## WebAssembly and machine code
 
-These two targets expose a deliberately narrow first slice:
+These two targets expose a deliberately narrow first slice. The compiler API
+also accepts explicit variants `wasm-web`/`wasm-wasi` and `mc-x86_64`/
+`mc-aarch64`; plain `wasm` and `mc` keep their previous defaults (WASI unless
+capability mode is `web`, and x86-64 respectively).
 
 | Astra | Wasm (`wat`) | Machine code (`mc`) |
 |---|---|---|
@@ -74,9 +77,12 @@ emits declarations from the same annotations; the runtime representation is:
 
 ## Notes and current gaps
 
-- Go maps are emitted as native `map[K]V`, so **iteration order is not
-  insertion-ordered**. The Go first slice rejects non-literal pattern matching
-  and error-effect calls that would require multi-value handling.
+- Go maps use native `map[K]V` with presence-aware helper wrappers for
+  `get`/`contains`/`insert`/index, but **map iteration is rejected with
+  `NS8021`** rather than emitted with nondeterministic order. The Go first
+  slice also rejects non-literal pattern matching, cross-module generics, and
+  error-effect calls that would require multi-value handling. cgo signatures
+  accept scalar C types only.
 - Lua/Ruby/Java are dynamic or wrapper-based: declared types still drive
   validation, conversion helpers, and which builtin methods are emitted.
 - Java numeric literals are type-directed; `i64`/`u32`/`f32` suffixes and

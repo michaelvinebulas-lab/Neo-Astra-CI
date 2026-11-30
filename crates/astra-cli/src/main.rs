@@ -181,8 +181,12 @@ impl ProjectManifests {
             "lua" => "lua".to_owned(),
             "ruby" => "ruby".to_owned(),
             "java" => "java".to_owned(),
-            "wasm" | "wasm32-web" | "wasm32-wasi" => "wasm".to_owned(),
-            "mc" | "native-mc" => "mc".to_owned(),
+            "wasm" => "wasm".to_owned(),
+            "wasm-web" | "wasm32-web" => "wasm-web".to_owned(),
+            "wasm-wasi" | "wasm32-wasi" => "wasm-wasi".to_owned(),
+            "mc" => "mc".to_owned(),
+            "mc-x86_64" | "native-mc" => "mc-x86_64".to_owned(),
+            "mc-aarch64" => "mc-aarch64".to_owned(),
             _ => "js".to_owned(),
         }
     }

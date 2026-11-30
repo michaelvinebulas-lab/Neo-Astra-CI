@@ -66,7 +66,10 @@ fn functions_let_return_and_binary_arithmetic() {
     );
     let source = generated.source;
     assert!(source.contains("local function add(a, b)"), "{source}");
-    assert!(source.contains("local sum = (a + b)"), "{source}");
+    assert!(
+        source.contains("local sum = Astra.wrap_add(a, b, 32, true)"),
+        "{source}"
+    );
     assert!(source.contains("return sum"), "{source}");
     assert!(source.contains("local value = add(2, 3)"), "{source}");
     assert!(source.contains("Astra.println(value)"), "{source}");
@@ -317,4 +320,378 @@ fn emission_is_deterministic() {
     assert_eq!(first, second);
     assert_eq!(first.source, second.source);
     assert_eq!(first.manifest, second.manifest);
+}
+
+// ── Hardening regressions ────────────────────────────────────────────────────
+
+#[test]
+fn statement_position_if_is_a_real_statement() {
+    let source = emit(
+        "fn pick(x: i32) -> i32 { if x > 0 { return 1 } else { return 2 } }\n\
+         pub fn main() -> i32 { let mut n = 0\n\
+         while n < 3 { n = n + 1\n\
+             if n == 2 { continue }\n\
+             if n == 3 { break }\n\
+         }\n\
+         return pick(1) }",
+    )
+    .source;
+    assert!(source.contains("if ((x > 0)) then\n        return 1"), "{source}");
+    assert!(source.contains("else\n        return 2"), "{source}");
+    assert!(
+        !source.contains("(function()\n    if ((x > 0))"),
+        "statement-position if must not be an IIFE: {source}"
+    );
+    assert!(
+        source.contains("if ((n == 2)) then\n            goto __astra_continue_"),
+        "{source}"
+    );
+    assert!(
+        source.contains("if ((n == 3)) then\n            break"),
+        "{source}"
+    );
+}
+
+#[test]
+fn statement_position_match_and_block_are_real_statements() {
+    let source = emit(
+        "fn classify(x: i32) -> i32 { return match x {\n\
+             1 => { return 10 }\n\
+             2 => 20\n\
+             _ => { let y = 3\n y }\n\
+         } }\n\
+         pub fn main() -> i32 { { let z = 1\n println(z) }\n return 0 }",
+    )
+    .source;
+    assert!(source.contains("local __astra_match_2 = x"), "{source}");
+    assert!(
+        source.contains("if __astra_match_2 == 1 then\n        return 10"),
+        "{source}"
+    );
+    assert!(
+        source.contains("elseif __astra_match_2 == 2 then\n        __astra_result_1 = 20"),
+        "{source}"
+    );
+    assert!(
+        !source.contains("(function()\n    local __astra_match_2 = x"),
+        "statement-position match must not be an IIFE: {source}"
+    );
+    assert!(source.contains("do\n        local z = 1"), "{source}");
+}
+
+#[test]
+fn control_transfer_crossing_an_iife_boundary_is_rejected() {
+    let error = reject("fn f() -> i32 { let x = (if true { return 1 } else { 2 }) + 1\nreturn x }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    assert!(
+        error.message.contains("function boundary"),
+        "{error:?}"
+    );
+
+    let error = reject("fn f() -> i32 { println(if true { break } else { 2 })\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+
+    let error = reject("fn f() -> i32 { let x = match 1 { _ => { continue } }\nreturn x }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+}
+
+#[test]
+fn error_effects_use_tagged_ok_and_reject_propagation() {
+    let source = emit("fn f() -> i32 ! Error { return 1 }\npub fn main() -> i32 { return 0 }").source;
+    assert!(source.contains("local function f() -- errors: Error"), "{source}");
+    assert!(source.contains("return Astra.ok(1)"), "{source}");
+
+    let error = reject("fn f() -> i32 ! Error { let x = g()!\nreturn x }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    assert!(error.message.contains("Astra.ok/Astra.err"), "{error:?}");
+    assert!(
+        !source.contains("Astra.try("),
+        "no invisible exception path may remain: {source}"
+    );
+
+    let error = reject("foreign module host { fn f() -> i32 ! Error }\npub fn main() -> i32 { return 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+}
+
+#[test]
+fn checked_and_wrapping_arithmetic_use_tagged_width_aware_helpers() {
+    let source = emit(
+        "fn f(x: i8) -> i32 { let a = x.checked_add(100)\n\
+         let b = x.wrapping_mul(3)\n\
+         let c: u16 = 7\n\
+         let d = c.checked_sub(1)\n\
+         return 0 }",
+    )
+    .source;
+    assert!(
+        source.contains("Astra.checked_add(x, 100, 8, true)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("Astra.wrap_mul(x, 3, 8, true)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("Astra.checked_sub(c, 1, 16, false)"),
+        "{source}"
+    );
+
+    let error = reject("fn f(x: i64) -> i32 { let a = x.checked_add(1)\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    assert!(error.message.contains("64 bits"), "{error:?}");
+}
+
+#[test]
+fn unannotated_checked_arithmetic_is_rejected() {
+    let error = reject("fn f() -> i32 { let x = 1\nlet a = x.checked_add(2)\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    assert!(error.message.contains("known integer width"), "{error:?}");
+}
+
+#[test]
+fn payload_patterns_are_combined_into_arm_conditions() {
+    let source = emit(
+        "fn f(x: Option<i32>) -> i32 { return match x {\n\
+             Some(3) => 1\n\
+             Some(value) => value\n\
+             None => 0\n\
+             _ => -1\n\
+         } }",
+    )
+    .source;
+    assert!(
+        source.contains("Astra.is_some(__astra_match_2) and __astra_match_2.__astra_value == 3"),
+        "{source}"
+    );
+    assert!(source.contains("Astra.is_none(__astra_match_2)"), "{source}");
+    assert!(
+        !source.contains("local None ="),
+        "None patterns must not bind an identifier: {source}"
+    );
+}
+
+#[test]
+fn bare_none_and_unwrap_or_semantics() {
+    let source = emit("fn f() -> i32 { let n = None\nreturn 0 }").source;
+    assert!(source.contains("local n = Astra.none()"), "{source}");
+    assert!(
+        source.contains("-- An Err is a *value*, not an exception"),
+        "{source}"
+    );
+    assert!(
+        source.contains("function Astra.unwrap_or(value, fallback)"),
+        "{source}"
+    );
+    assert!(
+        source.contains(
+            "function Astra.unwrap_or(value, fallback)\n    if Astra.is_some(value) or Astra.is_ok(value) then\n        return value.__astra_value\n    end\n    return fallback\nend"
+        ),
+        "{source}"
+    );
+}
+
+#[test]
+fn parse_int_is_width_aware_and_rejects_without_width() {
+    let source = emit(
+        "fn f() -> i32 { let x: i8 = \"128\".parse_int()\n\
+         let y: u16 = \"42\".parse_int()\nreturn 0 }",
+    )
+    .source;
+    assert!(
+        source.contains("Astra.parse_int(\"128\", 8, true)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("Astra.parse_int(\"42\", 16, false)"),
+        "{source}"
+    );
+    let error = reject("fn f() -> i32 { let x = \"12\".parse_int()\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    let runtime = emit("fn f() {}").source;
+    assert!(runtime.contains("not text:match(\"^[%+%-]?%d+$\")"), "{runtime}");
+    assert!(runtime.contains("astra_limits(bits, signed)"), "{runtime}");
+}
+
+#[test]
+fn map_iteration_uses_logical_keys() {
+    let source = emit(
+        "pub fn main() -> i32 { let m = {\"a\": 1, \"b\": 2}\n\
+         for key in m { println(key) }\nreturn 0 }",
+    )
+    .source;
+    assert!(
+        source.contains("for _, key in ipairs(Astra.map_keys(m)) do"),
+        "{source}"
+    );
+    assert!(!source.contains("pairs(m)"), "{source}");
+    let runtime = emit("fn f() {}").source;
+    assert!(runtime.contains("function Astra.map_entries(map)"), "{runtime}");
+    assert!(
+        runtime.contains("value.__astra_values[Astra.key(key)]"),
+        "{runtime}"
+    );
+    assert!(
+        runtime.contains("error(\"Astra.index: missing map key \"")
+            || runtime.contains("error(\"Astra.index: missing map key"),
+        "{runtime}"
+    );
+}
+
+#[test]
+fn assignment_expression_evaluates_rhs_once() {
+    let source = emit(
+        "fn side() -> i32 { return 1 }\n\
+         fn f() -> i32 { let mut x = 0\nlet y = (x = side())\nreturn y }",
+    )
+    .source;
+    assert_eq!(
+        source.matches("local __astra_tmp_1 = side()").count(),
+        1,
+        "the RHS must be emitted exactly once: {source}"
+    );
+    assert!(source.contains("local __astra_tmp_"), "{source}");
+    assert!(
+        source.contains("return __astra_tmp_"),
+        "{source}"
+    );
+}
+
+#[test]
+fn reserved_names_rejected_and_keyword_collisions_disambiguated() {
+    let error = reject("fn Astra() -> i32 { return 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    let error = reject("fn __astra_tmp_1() -> i32 { return 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+
+    let source = emit(
+        "fn end() -> i32 { return 1 }\n\
+         fn end_() -> i32 { return 2 }\n\
+         pub fn main() -> i32 { return end() + end_() }",
+    )
+    .source;
+    assert!(source.contains("local function end_()"), "{source}");
+    assert!(source.contains("local function end__2()"), "{source}");
+    assert!(source.contains("return (end_() + end__2())"), "{source}");
+}
+
+#[test]
+fn struct_field_spelling_is_consistent_and_tuple_structs_construct() {
+    let source = emit(
+        "struct S { end: i32, end_: i32 }\n\
+         struct Pair(i32, i32)\n\
+         pub fn main() -> i32 {\n\
+             let s = S { end: 1, end_: 2 }\n\
+             s.end = s.end + s.end_\n\
+             let p = Pair(1, 2)\n\
+             return p.0\n\
+         }",
+    )
+    .source;
+    assert!(
+        source.contains("Astra.struct(\"S\", { \"end_\", \"end__2\" })"),
+        "{source}"
+    );
+    assert!(
+        source.contains("end_ = 1, end__2 = 2"),
+        "{source}"
+    );
+    assert!(
+        source.contains("(s).end_ = ((s).end_ + (s).end__2)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("Astra.struct(\"Pair\", { 0, 1 })"),
+        "{source}"
+    );
+    assert!(
+        source.contains("Astra.struct_init(Pair, { [0] = 1, [1] = 2 })"),
+        "{source}"
+    );
+    assert!(source.contains("Astra.index(p, 0)"), "{source}");
+}
+
+#[test]
+fn control_characters_are_escaped_as_utf8() {
+    let source = emit("pub fn main() -> i32 { println(\"a\\u{80}b\")\nreturn 0 }").source;
+    assert!(
+        source.contains("\"a\\194\\128b\""),
+        "U+0080 must emit UTF-8 bytes: {source}"
+    );
+    assert!(!source.contains("\"a\\128b\""), "{source}");
+}
+
+#[test]
+fn module_header_and_toml_string_are_sanitized() {
+    let mut module = module_with_policy("pub fn main() -> i32 { return 0 }", IntegerPolicy::Wrapping);
+    module.name = "evil\n-- injected\u{1}".to_owned();
+    let generated = generate(&module).expect("emission should succeed");
+    let header = generated.source.lines().take(3).collect::<Vec<_>>().join("\n");
+    assert_eq!(header.lines().count(), 3, "{header}");
+    assert!(header.contains("-- module: evil_--_injected_"), "{header}");
+    assert_eq!(
+        generated
+            .source
+            .lines()
+            .filter(|line| line.starts_with("-- injected"))
+            .count(),
+        0,
+        "module name must not inject a Lua comment line"
+    );
+    assert!(
+        generated.manifest.contains("name = \"evil____injected_\""),
+        "{:?}",
+        generated.manifest
+    );
+    assert!(
+        !generated
+            .manifest
+            .chars()
+            .any(|ch| ch.is_control() && ch != '\n'),
+        "{:?}",
+        generated.manifest
+    );
+}
+
+#[test]
+fn let_type_annotations_are_visited() {
+    let error = reject("fn f() -> i32 { let y: Channel = 1\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    assert!(error.message.contains("Channel"), "{error:?}");
+}
+
+#[test]
+fn bare_expression_arms_do_not_emit_invalid_lua_statements() {
+    let source = emit("fn f(x: i32) -> i32 { match x { 1 => 10 _ => 20 }\nreturn 0 }").source;
+    assert!(
+        source.contains("local __astra_discard_2 = 10"),
+        "{source}"
+    );
+    assert!(
+        source.contains("local __astra_discard_3 = 20"),
+        "{source}"
+    );
+
+    let source = emit("fn f() -> i32 { 1\nreturn 0 }").source;
+    assert!(
+        source.contains("local __astra_discard_1 = 1"),
+        "{source}"
+    );
+}
+
+#[test]
+fn edition_02_question_propagation_is_rejected() {
+    let module = module_with_edition("fn f(x: i32) -> i32 { let y = x?\nreturn y }", Edition::V0_2);
+    let error = generate(&module).expect_err("propagation should be rejected");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    assert!(error.message.contains("Astra.ok/Astra.err"), "{error:?}");
+}
+
+#[test]
+fn local_bindings_cannot_shadow_runtime_or_generated_temporaries() {
+    let error = reject("fn f() -> i32 { let Astra = 1\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    let error = reject("fn f() -> i32 { let __astra_tmp_1 = 1\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
+    let error = reject("fn f() -> i32 { for __astra_match_1 in [1] { println(1) }\nreturn 0 }");
+    assert_eq!(error.code, "NS8021", "{error:?}");
 }

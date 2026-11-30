@@ -57,6 +57,7 @@ pub const PRELUDE: &str = r#"
             return value;
         }
         public E errorValue() { return error; }
+        public T unwrapOr(T fallback) { return ok ? value : fallback; }
         public String toString() {
             return ok ? "Ok(" + String.valueOf(value) + ")" : "Err(" + String.valueOf(error) + ")";
         }
@@ -94,13 +95,20 @@ pub const PRELUDE: &str = r#"
             if (isEmpty()) throw new IllegalStateException("pop of empty list");
             return remove(size() - 1);
         }
-        public int len() { return size(); }
+        public long len() { return size(); }
+        public AstraOption<T> optionGet(long index) {
+            if (index < 0 || index >= size()) return AstraOption.none();
+            return AstraOption.some(get((int) index));
+        }
     }
 
     /** Insertion-ordered map, the Java surface for Astra map types. */
     public static final class AstraMap<K, V> implements Iterable<java.util.Map.Entry<K, V>> {
         private final java.util.LinkedHashMap<K, V> entries = new java.util.LinkedHashMap<K, V>();
-        public V insert(K key, V value) { return entries.put(key, value); }
+        public AstraOption<V> insert(K key, V value) {
+            V previous = entries.put(key, value);
+            return previous == null ? AstraOption.<V>none() : AstraOption.some(previous);
+        }
         public AstraOption<V> get(K key) {
             V value = entries.get(key);
             return value == null ? AstraOption.<V>none() : AstraOption.some(value);
@@ -108,7 +116,8 @@ pub const PRELUDE: &str = r#"
         public V remove(K key) { return entries.remove(key); }
         public boolean containsKey(K key) { return entries.containsKey(key); }
         public void clear() { entries.clear(); }
-        public int len() { return entries.size(); }
+        public long len() { return entries.size(); }
+        public boolean isEmpty() { return entries.isEmpty(); }
         public java.util.Set<K> keys() { return entries.keySet(); }
         public java.util.Collection<V> values() { return entries.values(); }
         public java.util.Iterator<java.util.Map.Entry<K, V>> iterator() {
@@ -213,21 +222,38 @@ pub const PRELUDE: &str = r#"
         if (code instanceof Number) System.exit(((Number) code).intValue());
     }
 
-    public static int len(String value) { return value.codePointCount(0, value.length()); }
-    public static int len(AstraList<?> value) { return value.size(); }
-    public static int len(AstraMap<?, ?> value) { return value.len(); }
-    public static int len(byte[] value) { return value.length; }
+    // Builtin return shapes mirror the checker: len/char_count are `usize`
+    // (a Java long), byte_at/char_at are `Option`, and string slicing is
+    // fallible (`Result<String, SliceError>`).
+    public static long len(String value) { return value.codePointCount(0, value.length()); }
+    public static long len(AstraList<?> value) { return value.size(); }
+    public static long len(AstraMap<?, ?> value) { return value.len(); }
+    public static long len(byte[] value) { return value.length; }
+    public static boolean isEmpty(String value) { return value.isEmpty(); }
+    public static boolean isEmpty(byte[] value) { return value.length == 0; }
 
-    public static String slice(String value, int start, int end) {
-        int from = Math.max(0, Math.min(start, value.length()));
-        int to = Math.max(from, Math.min(end, value.length()));
-        return value.substring(from, to);
+    private static boolean utf8Boundary(String value, long index) {
+        if (index < 0 || index > value.length()) return false;
+        if (index == 0 || index == value.length()) return true;
+        return !Character.isLowSurrogate(value.charAt((int) index));
     }
-    public static <T> AstraList<T> slice(AstraList<T> value, int start, int end) {
-        int from = Math.max(0, Math.min(start, value.size()));
-        int to = Math.max(from, Math.min(end, value.size()));
+
+    public static AstraResult<String, AstraSliceError> slice(String value, long start, long end) {
+        if (start < 0 || end < start || end > value.length()
+                || !utf8Boundary(value, start) || !utf8Boundary(value, end)) {
+            return AstraResult.err(new AstraSliceError());
+        }
+        return AstraResult.ok(value.substring((int) start, (int) end));
+    }
+    public static byte[] slice(byte[] value, long start, long end) {
+        if (start < 0 || end < start || end > value.length) return new byte[0];
+        return java.util.Arrays.copyOfRange(value, (int) start, (int) end);
+    }
+    public static <T> AstraList<T> slice(AstraList<T> value, long start, long end) {
+        long from = Math.max(0, Math.min(start, value.size()));
+        long to = Math.max(from, Math.min(end, value.size()));
         AstraList<T> out = new AstraList<T>();
-        for (int i = from; i < to; i++) out.add(value.get(i));
+        for (long i = from; i < to; i++) out.add(value.get((int) i));
         return out;
     }
 
@@ -240,13 +266,24 @@ pub const PRELUDE: &str = r#"
         }
         return out;
     }
-    public static int charCount(String value) { return value.codePointCount(0, value.length()); }
+    public static long charCount(String value) { return value.codePointCount(0, value.length()); }
     public static byte[] strBytes(String value) {
         return value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
-    public static Integer byteAt(byte[] value, int index) { return (int) value[index]; }
-    public static String charAt(String value, int index) {
-        return String.valueOf(value.charAt(index));
+    public static AstraOption<Integer> byteAt(byte[] value, long index) {
+        if (index < 0 || index >= value.length) return AstraOption.none();
+        return AstraOption.some(((int) value[(int) index]) & 0xFF);
+    }
+    public static AstraOption<Integer> byteAt(String value, long index) {
+        byte[] bytes = value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return byteAt(bytes, index);
+    }
+    public static AstraOption<String> charAt(String value, long index) {
+        if (index < 0 || index >= value.length() || !utf8Boundary(value, index)) {
+            return AstraOption.none();
+        }
+        int cp = value.codePointAt((int) index);
+        return AstraOption.some(new String(Character.toChars(cp)));
     }
     public static AstraResult<Integer, AstraParseIntError> parseInt(String value) {
         try {
@@ -263,6 +300,9 @@ pub const PRELUDE: &str = r#"
     public static void setIndex(byte[] value, int i, int item) { value[i] = (byte) item; }
     public static <K, V> void setIndex(AstraMap<K, V> value, K key, V item) { value.insert(key, item); }
 
+    // Checked helpers return `Result<T, OverflowError>`; wrapping helpers
+    // return T. Byte/short variants restore the narrow Java type after the
+    // language's int promotion, matching the checker's signature.
     public static AstraResult<Integer, AstraOverflowError> checkedAdd(int a, int b) {
         long result = (long) a + (long) b;
         if (result < Integer.MIN_VALUE || result > Integer.MAX_VALUE) {
@@ -277,9 +317,111 @@ pub const PRELUDE: &str = r#"
         }
         return AstraResult.ok((int) result);
     }
+    public static AstraResult<Integer, AstraOverflowError> checkedMul(int a, int b) {
+        long result = (long) a * (long) b;
+        if (result < Integer.MIN_VALUE || result > Integer.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((int) result);
+    }
+    public static AstraResult<Integer, AstraOverflowError> checkedDiv(int a, int b) {
+        if (b == 0 || (a == Integer.MIN_VALUE && b == -1)) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok(a / b);
+    }
+    public static AstraResult<Long, AstraOverflowError> checkedAdd(long a, long b) {
+        try { return AstraResult.ok(Math.addExact(a, b)); }
+        catch (ArithmeticException error) { return AstraResult.err(new AstraOverflowError()); }
+    }
+    public static AstraResult<Long, AstraOverflowError> checkedSub(long a, long b) {
+        try { return AstraResult.ok(Math.subtractExact(a, b)); }
+        catch (ArithmeticException error) { return AstraResult.err(new AstraOverflowError()); }
+    }
+    public static AstraResult<Long, AstraOverflowError> checkedMul(long a, long b) {
+        try { return AstraResult.ok(Math.multiplyExact(a, b)); }
+        catch (ArithmeticException error) { return AstraResult.err(new AstraOverflowError()); }
+    }
+    public static AstraResult<Long, AstraOverflowError> checkedDiv(long a, long b) {
+        if (b == 0 || (a == Long.MIN_VALUE && b == -1)) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok(a / b);
+    }
+    public static AstraResult<Byte, AstraOverflowError> checkedAdd(byte a, byte b) {
+        int result = (int) a + (int) b;
+        if (result < Byte.MIN_VALUE || result > Byte.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((byte) result);
+    }
+    public static AstraResult<Byte, AstraOverflowError> checkedSub(byte a, byte b) {
+        int result = (int) a - (int) b;
+        if (result < Byte.MIN_VALUE || result > Byte.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((byte) result);
+    }
+    public static AstraResult<Byte, AstraOverflowError> checkedMul(byte a, byte b) {
+        int result = (int) a * (int) b;
+        if (result < Byte.MIN_VALUE || result > Byte.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((byte) result);
+    }
+    public static AstraResult<Byte, AstraOverflowError> checkedDiv(byte a, byte b) {
+        if (b == 0) return AstraResult.err(new AstraOverflowError());
+        int result = (int) a / (int) b;
+        if (result < Byte.MIN_VALUE || result > Byte.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((byte) result);
+    }
+    public static AstraResult<Short, AstraOverflowError> checkedAdd(short a, short b) {
+        int result = (int) a + (int) b;
+        if (result < Short.MIN_VALUE || result > Short.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((short) result);
+    }
+    public static AstraResult<Short, AstraOverflowError> checkedSub(short a, short b) {
+        int result = (int) a - (int) b;
+        if (result < Short.MIN_VALUE || result > Short.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((short) result);
+    }
+    public static AstraResult<Short, AstraOverflowError> checkedMul(short a, short b) {
+        int result = (int) a * (int) b;
+        if (result < Short.MIN_VALUE || result > Short.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((short) result);
+    }
+    public static AstraResult<Short, AstraOverflowError> checkedDiv(short a, short b) {
+        if (b == 0) return AstraResult.err(new AstraOverflowError());
+        int result = (int) a / (int) b;
+        if (result < Short.MIN_VALUE || result > Short.MAX_VALUE) {
+            return AstraResult.err(new AstraOverflowError());
+        }
+        return AstraResult.ok((short) result);
+    }
     public static int wrappingAdd(int a, int b) { return a + b; }
     public static int wrappingSub(int a, int b) { return a - b; }
     public static int wrappingMul(int a, int b) { return a * b; }
+    public static int wrappingDiv(int a, int b) { return b == 0 ? 0 : a / b; }
+    public static long wrappingAdd(long a, long b) { return a + b; }
+    public static long wrappingSub(long a, long b) { return a - b; }
+    public static long wrappingMul(long a, long b) { return a * b; }
+    public static long wrappingDiv(long a, long b) { return b == 0 ? 0L : a / b; }
+    public static byte wrappingAdd(byte a, byte b) { return (byte) (a + b); }
+    public static byte wrappingSub(byte a, byte b) { return (byte) (a - b); }
+    public static byte wrappingMul(byte a, byte b) { return (byte) (a * b); }
+    public static byte wrappingDiv(byte a, byte b) { return b == 0 ? 0 : (byte) (a / b); }
+    public static short wrappingAdd(short a, short b) { return (short) (a + b); }
+    public static short wrappingSub(short a, short b) { return (short) (a - b); }
+    public static short wrappingMul(short a, short b) { return (short) (a * b); }
+    public static short wrappingDiv(short a, short b) { return b == 0 ? 0 : (short) (a / b); }
 
     public static AstraRange range(long start, long end, boolean inclusive) {
         return new AstraRange(start, end, inclusive);

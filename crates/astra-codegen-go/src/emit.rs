@@ -88,6 +88,64 @@ func astraContains[K comparable, V any](m map[K]V, key K) bool {
     return ok
 }
 
+// Map indexing must panic on a missing key instead of yielding the zero value.
+func astraMapIndex[K comparable, V any](m map[K]V, key K) V {
+    value, ok := m[key]
+    if !ok {
+        panic("map key not found")
+    }
+    return value
+}
+
+// get preserves presence: a missing key becomes a None-shaped astraOption.
+func astraMapGet[K comparable, V any](m map[K]V, key K) astraOption[V] {
+    value, ok := m[key]
+    return astraOption[V]{Value: value, Set: ok}
+}
+
+func astraSliceGet[T any](slice []T, index int) astraOption[T] {
+    if index < 0 || index >= len(slice) {
+        return astraOption[T]{}
+    }
+    return astraOption[T]{Value: slice[index], Set: true}
+}
+
+// insert replaces an existing entry and reports the previous value as an
+// astraOption, matching the checked `map.insert` signature.
+func astraMapInsert[K comparable, V any](m map[K]V, key K, value V) astraOption[V] {
+    previous, ok := m[key]
+    m[key] = value
+    return astraOption[V]{Value: previous, Set: ok}
+}
+
+func astraUnwrapOption[T any](value astraOption[T]) T {
+    if !value.Set {
+        panic("unwrap on None")
+    }
+    return value.Value
+}
+
+func astraUnwrapOptionOr[T any](value astraOption[T], fallback T) T {
+    if !value.Set {
+        return fallback
+    }
+    return value.Value
+}
+
+func astraUnwrapResult[T any](value astraResult[T]) T {
+    if value.Err != nil {
+        panic(value.Err.Error())
+    }
+    return value.Value
+}
+
+func astraUnwrapResultOr[T any](value astraResult[T], fallback T) T {
+    if value.Err != nil {
+        return fallback
+    }
+    return value.Value
+}
+
 func astraPrint(value any) { fmt.Print(value) }
 
 func astraPrintln(value any) { fmt.Println(value) }
@@ -120,6 +178,95 @@ func astraReadInt() (int32, error) { return astraParseInt(astraReadLine()) }
 /// Import block used by the embedded helper runtime.
 const IMPORTS: &str =
     "import (\n    \"bufio\"\n    \"fmt\"\n    \"os\"\n    \"strconv\"\n    \"strings\"\n)\n\n";
+
+/// Every package-level identifier declared by the embedded helper runtime.
+/// User bindings that collide with one of these are mangled by [`local`] so a
+/// source identifier can never shadow a helper (or be shadowed by it).
+const HELPER_IDENTIFIERS: &[&str] = &[
+    "astraOption",
+    "astraResult",
+    "astraRangeSpec",
+    "astraTagNone",
+    "astraTagSome",
+    "astraTagErr",
+    "astraTagOk",
+    "astraSome",
+    "astraNone",
+    "astraOk",
+    "astraErr",
+    "astraRange",
+    "astraTuple2",
+    "astraTuple3",
+    "astraPush",
+    "astraInsert",
+    "astraContains",
+    "astraMapIndex",
+    "astraMapGet",
+    "astraSliceGet",
+    "astraMapInsert",
+    "astraUnwrapOption",
+    "astraUnwrapOptionOr",
+    "astraUnwrapResult",
+    "astraUnwrapResultOr",
+    "astraPrint",
+    "astraPrintln",
+    "astraAssert",
+    "astraAbort",
+    "astraParseInt",
+    "astraReadLine",
+    "astraReadInt",
+];
+
+/// Prefix used to mangle user names that collide with the helper namespace.
+const USER_PREFIX: &str = "astraUser_";
+
+fn is_helper_identifier(name: &str) -> bool {
+    HELPER_IDENTIFIERS.contains(&name)
+}
+
+/// C keywords cannot be used as emitted C identifiers or parameter names.
+fn is_c_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "auto"
+            | "break"
+            | "case"
+            | "char"
+            | "const"
+            | "continue"
+            | "default"
+            | "do"
+            | "double"
+            | "else"
+            | "enum"
+            | "extern"
+            | "float"
+            | "for"
+            | "goto"
+            | "if"
+            | "inline"
+            | "int"
+            | "long"
+            | "register"
+            | "restrict"
+            | "return"
+            | "short"
+            | "signed"
+            | "sizeof"
+            | "static"
+            | "struct"
+            | "switch"
+            | "typedef"
+            | "union"
+            | "unsigned"
+            | "void"
+            | "volatile"
+            | "while"
+            | "_Bool"
+            | "_Complex"
+            | "_Imaginary"
+    )
+}
 
 /// Go reserved words; a trailing underscore keeps sanitized names legal.
 fn is_go_keyword(name: &str) -> bool {
@@ -180,12 +327,75 @@ fn exported(name: &str) -> String {
 }
 
 /// Unexported Go identifier (locals, parameters, bindings).
+///
+/// Names from the helper runtime are reserved: a colliding user binding is
+/// prefixed repeatedly until it is unambiguously outside that namespace.
 fn local(name: &str) -> String {
-    let out = sanitize(name);
-    if is_go_keyword(&out) {
-        format!("{out}_")
+    let sanitized = sanitize(name);
+    let mut out = if is_go_keyword(&sanitized) {
+        format!("{sanitized}_")
     } else {
-        out
+        sanitized
+    };
+    // Exactly one prefix application is injective over the whole identifier
+    // space: a user name that already starts with the prefix is pushed one
+    // level deeper, so it cannot collide with a mangled helper name.
+    if is_helper_identifier(&out) || out.starts_with(USER_PREFIX) {
+        out = format!("{USER_PREFIX}{out}");
+    }
+    out
+}
+
+/// A C identifier is emitted verbatim for foreign symbols; anything that
+/// cannot be spelled as a C identifier is rejected rather than mangled.
+fn is_c_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    if !chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+        return false;
+    }
+    !is_c_keyword(name)
+}
+
+/// C spelling of an FFI-safe Astra type. `None` means the type has no safe C
+/// representation in this slice and must be rejected, never lowered to a
+/// pointer placeholder.
+fn c_type(ty: &Type) -> Option<&'static str> {
+    match &ty.kind {
+        TypeKind::Path(path) => {
+            let name = path.segments.last().map(String::as_str).unwrap_or("");
+            Some(match name {
+                "i8" => "int8_t",
+                "i16" => "int16_t",
+                "i32" => "int32_t",
+                "i64" => "int64_t",
+                "u8" => "uint8_t",
+                "u16" => "uint16_t",
+                "u32" => "uint32_t",
+                "u64" => "uint64_t",
+                "usize" | "isize" => "intptr_t",
+                "f32" => "float",
+                "f64" => "double",
+                "bool" => "bool",
+                "char" => "int32_t",
+                "Unit" | "unit" => "void",
+                // str/bytes/arrays/maps/tuples and nominal types need explicit
+                // marshalling; emitting `const char*` or `void*` would silently
+                // misrepresent ownership, length, and layout.
+                _ => return None,
+            })
+        }
+        TypeKind::Unit => Some("void"),
+        TypeKind::Array(_)
+        | TypeKind::FixedArray(_, _)
+        | TypeKind::Map(_, _)
+        | TypeKind::Tuple(_)
+        | TypeKind::Function { .. } => None,
     }
 }
 
@@ -251,37 +461,6 @@ fn primitive_type(name: &str) -> Option<&'static str> {
     })
 }
 
-/// C spelling of an Astra type, used in cgo foreign declarations.
-fn c_type(ty: &Type) -> String {
-    match &ty.kind {
-        TypeKind::Path(path) => {
-            let name = path.segments.last().map(String::as_str).unwrap_or("");
-            match name {
-                "i8" => "int8_t".into(),
-                "i16" => "int16_t".into(),
-                "i32" => "int32_t".into(),
-                "i64" => "int64_t".into(),
-                "u8" => "uint8_t".into(),
-                "u16" => "uint16_t".into(),
-                "u32" => "uint32_t".into(),
-                "u64" => "uint64_t".into(),
-                "usize" | "isize" => "intptr_t".into(),
-                "f32" => "float".into(),
-                "f64" => "double".into(),
-                "bool" => "bool".into(),
-                "char" => "int32_t".into(),
-                "str" => "const char*".into(),
-                "bytes" => "const uint8_t*".into(),
-                "Unit" | "unit" => "void".into(),
-                _ => exported(name),
-            }
-        }
-        TypeKind::Array(_) | TypeKind::FixedArray(_, _) => "void*".into(),
-        TypeKind::Map(_, _) | TypeKind::Tuple(_) | TypeKind::Function { .. } => "void*".into(),
-        TypeKind::Unit => "void".into(),
-    }
-}
-
 fn zero_value(go_type: &str) -> String {
     match go_type {
         "int" | "int8" | "int16" | "int32" | "int64" | "uint" | "uint8" | "uint16" | "uint32"
@@ -302,6 +481,83 @@ fn zero_value(go_type: &str) -> String {
     }
 }
 
+/// Converts a declared AST type to the semantic representation so declared
+/// locals and parameters drive helper selection even when no checker
+/// annotation is attached to a particular expression.
+fn ast_sem_type(ty: &Type) -> astra_core::types::Type {
+    use astra_core::types::Type as Sem;
+    match &ty.kind {
+        TypeKind::Path(path) => {
+            let name = path.segments.last().map(String::as_str).unwrap_or("");
+            let args: Vec<Sem> = path.arguments.iter().map(ast_sem_type).collect();
+            match name {
+                "i8" => Sem::I8,
+                "i16" => Sem::I16,
+                "i32" => Sem::I32,
+                "i64" => Sem::I64,
+                "u8" => Sem::U8,
+                "u16" => Sem::U16,
+                "u32" => Sem::U32,
+                "u64" => Sem::U64,
+                "usize" => Sem::Usize,
+                "isize" => Sem::Isize,
+                "f32" => Sem::F32,
+                "f64" => Sem::F64,
+                "bool" => Sem::Bool,
+                "char" => Sem::Char,
+                "str" => Sem::Str,
+                "bytes" => Sem::Bytes,
+                "Unit" | "unit" => Sem::Unit,
+                "Option" => Sem::Option(Box::new(args.into_iter().next().unwrap_or(Sem::Unknown))),
+                "Result" => {
+                    let mut iter = args.into_iter();
+                    Sem::Result(
+                        Box::new(iter.next().unwrap_or(Sem::Unknown)),
+                        Box::new(iter.next().unwrap_or(Sem::Unknown)),
+                    )
+                }
+                _ => Sem::Named(name.to_owned(), args),
+            }
+        }
+        TypeKind::Array(inner) => Sem::Array(Box::new(ast_sem_type(inner))),
+        TypeKind::FixedArray(inner, length) => Sem::FixedArray(
+            Box::new(ast_sem_type(inner)),
+            length.parse::<usize>().unwrap_or(0),
+        ),
+        TypeKind::Map(key, value) => Sem::Map(
+            Box::new(ast_sem_type(key)),
+            Box::new(ast_sem_type(value)),
+        ),
+        TypeKind::Tuple(elements) => {
+            Sem::Tuple(elements.iter().map(ast_sem_type).collect())
+        }
+        TypeKind::Function {
+            parameters,
+            return_type,
+            error_set,
+        } => Sem::Function(astra_core::types::FunctionType {
+            type_parameters: Vec::new(),
+            parameters: parameters.iter().map(ast_sem_type).collect(),
+            return_type: Box::new(
+                return_type
+                    .as_ref()
+                    .map(|ty| ast_sem_type(ty))
+                    .unwrap_or(Sem::Unit),
+            ),
+            errors: error_set
+                .iter()
+                .map(|path| {
+                    Sem::Named(
+                        path.segments.last().cloned().unwrap_or_default(),
+                        Vec::new(),
+                    )
+                })
+                .collect(),
+        }),
+        TypeKind::Unit => Sem::Unit,
+    }
+}
+
 fn module_stem(name: &str) -> String {
     let last = name.rsplit('.').next().unwrap_or("astra_module");
     let mut out = sanitize(last);
@@ -311,6 +567,386 @@ fn module_stem(name: &str) -> String {
     out
 }
 
+fn element_type(ty: &astra_core::types::Type) -> astra_core::types::Type {
+    use astra_core::types::Type as Sem;
+    match ty {
+        Sem::Array(inner) | Sem::Slice(inner) | Sem::FixedArray(inner, _) | Sem::Range(inner) => {
+            (**inner).clone()
+        }
+        Sem::Map(key, _) => (**key).clone(),
+        Sem::Str => Sem::Str,
+        Sem::Bytes => Sem::U8,
+        _ => Sem::Unknown,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_bindings(
+    items: &[Item],
+    annotations: &HashMap<(usize, usize), astra_core::types::Type>,
+    type_names: &mut BTreeSet<String>,
+    enum_names: &mut BTreeSet<String>,
+    foreign_modules: &mut BTreeSet<String>,
+    foreign_functions: &mut BTreeSet<(String, String)>,
+    foreign_symbols: &mut std::collections::HashMap<(String, String), String>,
+    function_names: &mut BTreeSet<String>,
+    fallible_functions: &mut BTreeSet<String>,
+    fallible_foreign: &mut BTreeSet<(String, String)>,
+    user_identifiers: &mut BTreeSet<String>,
+    variable_types: &mut std::collections::HashMap<String, astra_core::types::Type>,
+    expected_types: &mut HashMap<(usize, usize), astra_core::types::Type>,
+) {
+    for item in items {
+        match &item.kind {
+            ItemKind::Struct(decl) => {
+                type_names.insert(decl.name.clone());
+                user_identifiers.insert(local(&decl.name));
+            }
+            ItemKind::Enum(decl) => {
+                type_names.insert(decl.name.clone());
+                enum_names.insert(decl.name.clone());
+                user_identifiers.insert(local(&decl.name));
+            }
+            ItemKind::TypeAlias(decl) => {
+                type_names.insert(decl.name.clone());
+                user_identifiers.insert(local(&decl.name));
+            }
+            ItemKind::Constant(decl) => {
+                user_identifiers.insert(local(&decl.name));
+                collect_expr_bindings(&decl.value, annotations, user_identifiers);
+            }
+            ItemKind::Function(decl) => {
+                function_names.insert(decl.name.clone());
+                user_identifiers.insert(local(&decl.name));
+                if !decl.error_set.is_empty() {
+                    fallible_functions.insert(decl.name.clone());
+                }
+                for parameter in &decl.parameters {
+                    user_identifiers.insert(local(&parameter.name));
+                    variable_types.insert(parameter.name.clone(), ast_sem_type(&parameter.ty));
+                }
+                for statement in &decl.body.statements {
+                    collect_stmt_bindings(
+                        statement,
+                        annotations,
+                        user_identifiers,
+                        variable_types,
+                        expected_types,
+                    );
+                }
+            }
+            ItemKind::ForeignModule(decl) => {
+                foreign_modules.insert(decl.name.clone());
+                for function in &decl.functions {
+                    let key = (decl.name.clone(), function.name.clone());
+                    foreign_functions.insert(key.clone());
+                    foreign_symbols.insert(key.clone(), function.name.clone());
+                    if !function.error_set.is_empty() {
+                        fallible_foreign.insert(key);
+                    }
+                }
+            }
+            ItemKind::ScopedItems(scoped) => collect_bindings(
+                &scoped.items,
+                annotations,
+                type_names,
+                enum_names,
+                foreign_modules,
+                foreign_functions,
+                foreign_symbols,
+                function_names,
+                fallible_functions,
+                fallible_foreign,
+                user_identifiers,
+                variable_types,
+                expected_types,
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn collect_stmt_bindings(
+    statement: &Stmt,
+    annotations: &HashMap<(usize, usize), astra_core::types::Type>,
+    user_identifiers: &mut BTreeSet<String>,
+    variable_types: &mut std::collections::HashMap<String, astra_core::types::Type>,
+    expected_types: &mut HashMap<(usize, usize), astra_core::types::Type>,
+) {
+    match &statement.kind {
+        StmtKind::Let { name, ty, value, .. } => {
+            user_identifiers.insert(local(name));
+            let sem = ty
+                .as_ref()
+                .map(ast_sem_type)
+                .or_else(|| annotations.get(&(value.span.start, value.span.end)).cloned())
+                .or_else(|| infer_literal_sem(value));
+            if let Some(sem) = sem {
+                variable_types.insert(name.clone(), sem);
+            }
+            if let Some(expected) = ty.as_ref().map(ast_sem_type) {
+                expected_types.insert((value.span.start, value.span.end), expected);
+            }
+            collect_expr_bindings(value, annotations, user_identifiers);
+        }
+        StmtKind::Return { value } => {
+            if let Some(value) = value {
+                collect_expr_bindings(value, annotations, user_identifiers);
+            }
+        }
+        StmtKind::Defer(inner) => {
+            collect_stmt_bindings(
+                inner,
+                annotations,
+                user_identifiers,
+                variable_types,
+                expected_types,
+            );
+        }
+        StmtKind::While { condition, body } => {
+            collect_expr_bindings(condition, annotations, user_identifiers);
+            for statement in &body.statements {
+                collect_stmt_bindings(
+                    statement,
+                    annotations,
+                    user_identifiers,
+                    variable_types,
+                    expected_types,
+                );
+            }
+        }
+        StmtKind::For {
+            binding,
+            iterable,
+            body,
+        } => {
+            user_identifiers.insert(local(binding));
+            let element = annotations
+                .get(&(iterable.span.start, iterable.span.end))
+                .map(element_type)
+                .or_else(|| infer_literal_sem(iterable).map(|ty| element_type(&ty)));
+            if let Some(element) = element {
+                variable_types.insert(binding.clone(), element);
+            }
+            collect_expr_bindings(iterable, annotations, user_identifiers);
+            for statement in &body.statements {
+                collect_stmt_bindings(
+                    statement,
+                    annotations,
+                    user_identifiers,
+                    variable_types,
+                    expected_types,
+                );
+            }
+        }
+        StmtKind::Expr(expression) => {
+            collect_expr_bindings(expression, annotations, user_identifiers);
+        }
+        StmtKind::Scoped(scoped) => {
+            for statement in &scoped.statements {
+                collect_stmt_bindings(
+                    statement,
+                    annotations,
+                    user_identifiers,
+                    variable_types,
+                    expected_types,
+                );
+            }
+        }
+        StmtKind::Break | StmtKind::Continue => {}
+    }
+}
+
+fn infer_literal_sem(expression: &Expr) -> Option<astra_core::types::Type> {
+    use astra_core::types::Type as Sem;
+    match &expression.kind {
+        ExprKind::Literal(Literal::String(_)) => Some(Sem::Str),
+        ExprKind::Literal(Literal::Bytes(_)) => Some(Sem::Bytes),
+        ExprKind::Literal(Literal::Bool(_)) => Some(Sem::Bool),
+        ExprKind::Literal(Literal::Integer(_)) => Some(Sem::I32),
+        ExprKind::Literal(Literal::Float(_)) => Some(Sem::F64),
+        ExprKind::Literal(Literal::Character(_)) => Some(Sem::Char),
+        ExprKind::Literal(Literal::Unit) => Some(Sem::Unit),
+        ExprKind::Array(elements) => Some(Sem::Array(Box::new(
+            elements
+                .first()
+                .and_then(infer_literal_sem)
+                .unwrap_or(Sem::Unknown),
+        ))),
+        ExprKind::Map(entries) => Some(Sem::Map(
+            Box::new(
+                entries
+                    .first()
+                    .and_then(|entry| infer_literal_sem(&entry.key))
+                    .unwrap_or(Sem::Unknown),
+            ),
+            Box::new(
+                entries
+                    .first()
+                    .and_then(|entry| infer_literal_sem(&entry.value))
+                    .unwrap_or(Sem::Unknown),
+            ),
+        )),
+        ExprKind::Tuple(elements) => Some(Sem::Tuple(
+            elements
+                .iter()
+                .map(|element| infer_literal_sem(element).unwrap_or(Sem::Unknown))
+                .collect(),
+        )),
+        _ => None,
+    }
+}
+
+fn collect_expr_bindings(
+    expression: &Expr,
+    annotations: &HashMap<(usize, usize), astra_core::types::Type>,
+    user_identifiers: &mut BTreeSet<String>,
+) {
+    match &expression.kind {
+        ExprKind::Unary { operand, .. } | ExprKind::Propagate(operand) => {
+            collect_expr_bindings(operand, annotations, user_identifiers);
+        }
+        ExprKind::Binary { left, right, .. } | ExprKind::Assign { target: left, value: right } => {
+            collect_expr_bindings(left, annotations, user_identifiers);
+            collect_expr_bindings(right, annotations, user_identifiers);
+        }
+        ExprKind::Call { callee, arguments } => {
+            collect_expr_bindings(callee, annotations, user_identifiers);
+            for argument in arguments {
+                collect_expr_bindings(argument, annotations, user_identifiers);
+            }
+        }
+        ExprKind::Index { target, index } => {
+            collect_expr_bindings(target, annotations, user_identifiers);
+            collect_expr_bindings(index, annotations, user_identifiers);
+        }
+        ExprKind::Member { target, .. } | ExprKind::TypeArguments { target, .. } => {
+            collect_expr_bindings(target, annotations, user_identifiers);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_expr_bindings(start, annotations, user_identifiers);
+            collect_expr_bindings(end, annotations, user_identifiers);
+        }
+        ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
+            for element in elements {
+                collect_expr_bindings(element, annotations, user_identifiers);
+            }
+        }
+        ExprKind::Map(entries) => {
+            for entry in entries {
+                collect_expr_bindings(&entry.key, annotations, user_identifiers);
+                collect_expr_bindings(&entry.value, annotations, user_identifiers);
+            }
+        }
+        ExprKind::StructInit { fields, .. } => {
+            for field in fields {
+                collect_expr_bindings(&field.value, annotations, user_identifiers);
+            }
+        }
+        ExprKind::Block(block) => {
+            for statement in &block.statements {
+                // Pattern bindings inside nested blocks are collected through
+                // their match expressions; no extra binding form is needed.
+                if let StmtKind::Expr(expression) = &statement.kind {
+                    collect_expr_bindings(expression, annotations, user_identifiers);
+                }
+            }
+        }
+        ExprKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            collect_expr_bindings(condition, annotations, user_identifiers);
+            for statement in &then_branch.statements {
+                if let StmtKind::Expr(expression) = &statement.kind {
+                    collect_expr_bindings(expression, annotations, user_identifiers);
+                }
+            }
+            match else_branch {
+                Some(ElseBranch::Block(block)) => {
+                    for statement in &block.statements {
+                        if let StmtKind::Expr(expression) = &statement.kind {
+                            collect_expr_bindings(expression, annotations, user_identifiers);
+                        }
+                    }
+                }
+                Some(ElseBranch::If(nested)) => {
+                    collect_expr_bindings(nested, annotations, user_identifiers);
+                }
+                None => {}
+            }
+        }
+        ExprKind::Match { value, arms } => {
+            collect_expr_bindings(value, annotations, user_identifiers);
+            for arm in arms {
+                collect_pattern_bindings(&arm.pattern, user_identifiers);
+                match &arm.body {
+                    MatchArmBody::Expr(expression) => {
+                        collect_expr_bindings(expression, annotations, user_identifiers);
+                    }
+                    MatchArmBody::Block(block) => {
+                        for statement in &block.statements {
+                            if let StmtKind::Expr(expression) = &statement.kind {
+                                collect_expr_bindings(expression, annotations, user_identifiers);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ExprKind::Spawn { body } => {
+            for statement in &body.statements {
+                if let StmtKind::Expr(expression) = &statement.kind {
+                    collect_expr_bindings(expression, annotations, user_identifiers);
+                }
+            }
+        }
+        ExprKind::Fail { arguments, .. } => match arguments {
+            FailArguments::Tuple(values) => {
+                for value in values {
+                    collect_expr_bindings(value, annotations, user_identifiers);
+                }
+            }
+            FailArguments::Struct(fields) => {
+                for field in fields {
+                    collect_expr_bindings(&field.value, annotations, user_identifiers);
+                }
+            }
+        },
+        ExprKind::Panic { message } | ExprKind::Abort { message } => {
+            collect_expr_bindings(message, annotations, user_identifiers);
+        }
+        ExprKind::Literal(_) | ExprKind::Identifier(_) => {}
+    }
+}
+
+fn collect_pattern_bindings(pattern: &Pattern, user_identifiers: &mut BTreeSet<String>) {
+    match &pattern.kind {
+        PatternKind::Identifier(name) => {
+            user_identifiers.insert(local(name));
+        }
+        PatternKind::Tuple(patterns) => {
+            for pattern in patterns {
+                collect_pattern_bindings(pattern, user_identifiers);
+            }
+        }
+        PatternKind::Constructor { arguments, .. } => {
+            for pattern in arguments {
+                collect_pattern_bindings(pattern, user_identifiers);
+            }
+        }
+        PatternKind::Variant { arguments, .. } => {
+            if let Some(arguments) = arguments {
+                for pattern in arguments {
+                    collect_pattern_bindings(pattern, user_identifiers);
+                }
+            }
+        }
+        PatternKind::Wildcard | PatternKind::Literal(_) => {}
+    }
+}
+
 struct Emitter<'a> {
     module: &'a GoModule,
     /// Expression span to checked semantic type.
@@ -318,8 +954,21 @@ struct Emitter<'a> {
     type_names: BTreeSet<String>,
     enum_names: BTreeSet<String>,
     foreign_modules: BTreeSet<String>,
-    foreign_functions: BTreeSet<String>,
+    /// Qualified foreign functions that were declared and may be called.
+    foreign_functions: BTreeSet<(String, String)>,
+    /// C symbol for each declared foreign function, spelled verbatim.
+    foreign_symbols: std::collections::HashMap<(String, String), String>,
     function_names: BTreeSet<String>,
+    /// Functions whose declared error effect cannot yet be lowered.
+    fallible_functions: BTreeSet<String>,
+    fallible_foreign: BTreeSet<(String, String)>,
+    /// Rendered user bindings, used to keep generated temporaries hygienic.
+    user_identifiers: BTreeSet<String>,
+    /// Best-effort type environment for helper selection (maps vs slices).
+    variable_types: std::collections::HashMap<String, astra_core::types::Type>,
+    /// Declared type expected at a value span, used to instantiate empty or
+    /// partially inferred `None`/`Err` constructors.
+    expected_types: HashMap<(usize, usize), astra_core::types::Type>,
     /// Sorted cgo declarations; a `BTreeSet` keeps emission deterministic.
     cgo_declarations: BTreeSet<String>,
     rejects: Vec<BackendError>,
@@ -341,31 +990,28 @@ impl<'a> Emitter<'a> {
         let mut enum_names = BTreeSet::new();
         let mut foreign_modules = BTreeSet::new();
         let mut foreign_functions = BTreeSet::new();
+        let mut foreign_symbols = std::collections::HashMap::new();
         let mut function_names = BTreeSet::new();
-        for item in &module.ast.items {
-            match &item.kind {
-                ItemKind::Struct(decl) => {
-                    type_names.insert(decl.name.clone());
-                }
-                ItemKind::Enum(decl) => {
-                    type_names.insert(decl.name.clone());
-                    enum_names.insert(decl.name.clone());
-                }
-                ItemKind::TypeAlias(decl) => {
-                    type_names.insert(decl.name.clone());
-                }
-                ItemKind::Function(decl) => {
-                    function_names.insert(decl.name.clone());
-                }
-                ItemKind::ForeignModule(decl) => {
-                    foreign_modules.insert(decl.name.clone());
-                    for function in &decl.functions {
-                        foreign_functions.insert(function.name.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
+        let mut fallible_functions = BTreeSet::new();
+        let mut fallible_foreign = BTreeSet::new();
+        let mut user_identifiers = BTreeSet::new();
+        let mut variable_types = std::collections::HashMap::new();
+        let mut expected_types = HashMap::new();
+        collect_bindings(
+            &module.ast.items,
+            &annotations,
+            &mut type_names,
+            &mut enum_names,
+            &mut foreign_modules,
+            &mut foreign_functions,
+            &mut foreign_symbols,
+            &mut function_names,
+            &mut fallible_functions,
+            &mut fallible_foreign,
+            &mut user_identifiers,
+            &mut variable_types,
+            &mut expected_types,
+        );
         Self {
             module,
             annotations,
@@ -373,7 +1019,13 @@ impl<'a> Emitter<'a> {
             enum_names,
             foreign_modules,
             foreign_functions,
+            foreign_symbols,
             function_names,
+            fallible_functions,
+            fallible_foreign,
+            user_identifiers,
+            variable_types,
+            expected_types,
             cgo_declarations: BTreeSet::new(),
             rejects: Vec::new(),
             main_return: None,
@@ -387,15 +1039,89 @@ impl<'a> Emitter<'a> {
         "nil".to_owned()
     }
 
+    /// Only 2- and 3-tuples have generated helpers in this slice.
+    fn check_tuple_arity(&mut self, arity: usize) {
+        if !(2..=3).contains(&arity) {
+            self.reject(
+                "NS8001",
+                format!("tuple arity {arity} is not supported by the Go backend first slice"),
+            );
+        }
+    }
+
     fn fresh(&mut self) -> String {
-        self.temporaries += 1;
-        format!("__astra_tmp_{}", self.temporaries)
+        loop {
+            self.temporaries += 1;
+            let candidate = format!("__astra_tmp_{}", self.temporaries);
+            if !self.user_identifiers.contains(&candidate) {
+                return candidate;
+            }
+        }
     }
 
     fn type_of(&self, expression: &Expr) -> Option<astra_core::types::Type> {
         self.annotations
             .get(&(expression.span.start, expression.span.end))
             .cloned()
+    }
+
+    fn expr_sem_type(&mut self, expression: &Expr) -> Option<astra_core::types::Type> {
+        if let Some(ty) = self.type_of(expression) {
+            return Some(ty);
+        }
+        if let Some(ty) = infer_literal_sem(expression) {
+            return Some(ty);
+        }
+        if let ExprKind::Identifier(name) = &expression.kind {
+            return self.variable_types.get(name).cloned();
+        }
+        None
+    }
+
+    /// A checked annotation that cannot be represented is rejected rather than
+    /// silently degraded to `interface{}`. Constructors use the lenient variant
+    /// below because a `None`/`Err` annotation legitimately carries `Unknown`
+    /// for the constructor's uninferred slot.
+    fn annotation_type(&mut self, expression: &Expr) -> Option<String> {
+        use astra_core::types::Type as Sem;
+        match self.type_of(expression) {
+            None => None,
+            Some(ty @ (Sem::Unknown | Sem::Error | Sem::Function(_))) => {
+                self.reject(
+                    "NS8001",
+                    format!("semantic type '{ty}' has no Go representation"),
+                );
+                None
+            }
+            Some(ty) => Some(self.semantic_type(&ty)),
+        }
+    }
+
+    fn constructor_type(&mut self, expression: &Expr) -> String {
+        use astra_core::types::Type as Sem;
+        let key = (expression.span.start, expression.span.end);
+        // `None` is annotated as `Option<Unknown>` and `Err` as
+        // `Result<Never, E>`; the declared type of the binding supplies the
+        // concrete payload type the constructor needs.
+        let expected = self.expected_types.get(&key).cloned();
+        let annotated = self.type_of(expression);
+        match (expected, annotated) {
+            (Some(Sem::Option(inner)), _) | (None, Some(Sem::Option(inner))) => {
+                self.lenient_semantic_type(&inner)
+            }
+            (Some(Sem::Result(ok, _)), _) | (None, Some(Sem::Result(ok, _))) => {
+                self.lenient_semantic_type(&ok)
+            }
+            _ => "interface{}".to_owned(),
+        }
+    }
+
+    fn lenient_semantic_type(&mut self, ty: &astra_core::types::Type) -> String {
+        use astra_core::types::Type as Sem;
+        match ty {
+            Sem::Unknown | Sem::Error | Sem::Function(_) => "interface{}".to_owned(),
+            _ => self.semantic_type(ty),
+        }
     }
 
     /// Maps a source AST type to Go.
@@ -410,6 +1136,7 @@ impl<'a> Emitter<'a> {
                 format!("map[{}]{}", self.go_type(key), self.go_type(value))
             }
             TypeKind::Tuple(elements) => {
+                self.check_tuple_arity(elements.len());
                 let fields: Vec<String> = elements
                     .iter()
                     .enumerate()
@@ -493,6 +1220,7 @@ impl<'a> Emitter<'a> {
                 self.semantic_type(value)
             ),
             Sem::Tuple(elements) => {
+                self.check_tuple_arity(elements.len());
                 let fields: Vec<String> = elements
                     .iter()
                     .enumerate()
@@ -513,7 +1241,12 @@ impl<'a> Emitter<'a> {
                 }
             }
             Sem::Generic(name) => exported(name),
-            Sem::Function(_) | Sem::Error | Sem::Unknown => "interface{}".into(),
+            Sem::Function(_) | Sem::Error | Sem::Unknown => {
+                self.reject(
+                    "NS8001",
+                    format!("semantic type '{ty}' has no Go representation"),
+                )
+            }
         }
     }
 
@@ -634,8 +1367,7 @@ impl<'a> Emitter<'a> {
             );
         }
         let return_type = self
-            .type_of(whole)
-            .map(|ty| self.semantic_type(&ty))
+            .annotation_type(whole)
             .unwrap_or_else(|| "interface{}".to_owned());
         let fallback = zero_value(&return_type);
         let subject = self.fresh();
@@ -695,11 +1427,42 @@ impl<'a> Emitter<'a> {
         lines.join("\n")
     }
 
+    /// Renders an expression in value position. Go has no `if`/block
+    /// expressions, so those are lowered to an immediately-invoked function.
     fn expression(&mut self, expression: &Expr) -> String {
+        self.expr(expression, true)
+    }
+
+    /// Renders an expression used as a Go statement. `if` and block forms stay
+    /// real Go statements here so `return`/`break`/`continue` still bind to the
+    /// enclosing function and loop.
+    fn statement_expression(&mut self, expression: &Expr) -> String {
+        self.expr(expression, false)
+    }
+
+    fn expr(&mut self, expression: &Expr, value: bool) -> String {
+        use astra_core::types::Type as Sem;
         match &expression.kind {
+            ExprKind::If { .. } if value => self.if_value(expression, 1),
+            ExprKind::Block(block) if value => {
+                let return_type = self
+                    .annotation_type(expression)
+                    .unwrap_or_else(|| "interface{}".to_owned());
+                let body = self.block_value(block, 1);
+                let fallback = zero_value(&return_type);
+                format!(
+                    "func() {return_type} {{\n{body}\n    return {fallback}\n}}()"
+                )
+            }
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => self.if_statement(condition, then_branch, else_branch),
+            ExprKind::Block(block) => self.block(block, 0),
             ExprKind::Literal(literal) => self.literal(literal),
             ExprKind::Identifier(name) => match name.as_str() {
-                "None" => "astraNone[interface{}]()".to_owned(),
+                "None" => format!("astraNone[{}]()", self.constructor_type(expression)),
                 _ => local(name),
             },
             ExprKind::Unary { operator, operand } => {
@@ -741,15 +1504,32 @@ impl<'a> Emitter<'a> {
                 format!("({lhs}) {symbol} ({rhs})")
             }
             ExprKind::Assign { target, value } => {
-                let lhs = self.expression(target);
+                let lhs = match &target.kind {
+                    ExprKind::Index { target: container, index }
+                        if matches!(self.expr_sem_type(container), Some(Sem::Map(_, _))) =>
+                    {
+                        // Keep `map[key] = value` a real assignment; the read
+                        // form `astraMapIndex` is not assignable.
+                        format!(
+                            "({})[{}]",
+                            self.expression(container),
+                            self.expression(index)
+                        )
+                    }
+                    _ => self.expression(target),
+                };
                 let rhs = self.expression(value);
                 format!("{lhs} = {rhs}")
             }
-            ExprKind::Call { callee, arguments } => self.call(callee, arguments),
+            ExprKind::Call { callee, arguments } => self.call(callee, arguments, expression),
             ExprKind::Index { target, index } => {
-                let target = self.expression(target);
+                let rendered_target = self.expression(target);
                 let index = self.expression(index);
-                format!("({target})[{index}]")
+                if matches!(self.expr_sem_type(target), Some(Sem::Map(_, _))) {
+                    format!("astraMapIndex({rendered_target}, {index})")
+                } else {
+                    format!("({rendered_target})[{index}]")
+                }
             }
             ExprKind::Member { target, member } => {
                 if let Some((type_name, variant)) = self.is_enum_variant(expression) {
@@ -782,8 +1562,7 @@ impl<'a> Emitter<'a> {
             ),
             ExprKind::Array(elements) => {
                 let go_type = self
-                    .type_of(expression)
-                    .map(|ty| self.semantic_type(&ty))
+                    .annotation_type(expression)
                     .filter(|ty| ty.starts_with('['))
                     .unwrap_or_else(|| "[]interface{}".to_owned());
                 let parts: Vec<String> = elements.iter().map(|e| self.expression(e)).collect();
@@ -791,6 +1570,7 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Map(entries) => self.map_literal(entries, expression),
             ExprKind::Tuple(elements) => {
+                self.check_tuple_arity(elements.len());
                 let args: Vec<String> = elements.iter().map(|e| self.expression(e)).collect();
                 format!("astraTuple{}({})", args.len(), args.join(", "))
             }
@@ -807,27 +1587,6 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 format!("{}{{{}}}", exported(name), parts.join(", "))
-            }
-            ExprKind::Block(block) => self.block(block, 0),
-            ExprKind::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                let condition = self.expression(condition);
-                let then_block = self.block(then_branch, 0);
-                match else_branch {
-                    None => format!("if {condition} {then_block}"),
-                    Some(ElseBranch::Block(block)) => {
-                        format!("if {condition} {then_block} else {}", self.block(block, 0))
-                    }
-                    Some(ElseBranch::If(nested)) => {
-                        format!(
-                            "if {condition} {then_block} else {}",
-                            self.expression(nested)
-                        )
-                    }
-                }
             }
             ExprKind::Match { value, arms } => self.match_expr(value, arms, expression),
             ExprKind::Spawn { .. } => self.reject(
@@ -869,10 +1628,68 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// A statement-position `if`, kept as a Go `if` so control flow is not
+    /// trapped inside a function literal.
+    fn if_statement(&mut self, condition: &Expr, then_branch: &Block, else_branch: &Option<ElseBranch>) -> String {
+        let condition = self.expression(condition);
+        let then_block = self.block(then_branch, 0);
+        match else_branch {
+            None => format!("if {condition} {then_block}"),
+            Some(ElseBranch::Block(block)) => {
+                format!("if {condition} {then_block} else {}", self.block(block, 0))
+            }
+            Some(ElseBranch::If(nested)) => format!(
+                "if {condition} {then_block} else {}",
+                self.statement_expression(nested)
+            ),
+        }
+    }
+
+    /// Value-position `if`: every branch returns from an IIFE.
+    fn if_value(&mut self, expression: &Expr, indent: usize) -> String {
+        let ExprKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } = &expression.kind
+        else {
+            return self.reject("NS8021", "internal: if_value called on a non-if expression");
+        };
+        let return_type = self
+            .annotation_type(expression)
+            .unwrap_or_else(|| "interface{}".to_owned());
+        let fallback = zero_value(&return_type);
+        let condition = self.expression(condition);
+        let then_body = self.block_value(then_branch, indent + 1);
+        let mut body = format!(
+            "if {condition} {{\n{then_body}\n{}}}",
+            pad(indent)
+        );
+        match else_branch {
+            None => {}
+            Some(ElseBranch::Block(block)) => {
+                let else_body = self.block_value(block, indent + 1);
+                body.push_str(&format!(
+                    " else {{\n{else_body}\n{}}}",
+                    pad(indent)
+                ));
+            }
+            Some(ElseBranch::If(nested)) => {
+                body.push_str(&format!(" else {}", self.if_value(nested, indent)));
+            }
+        }
+        format!(
+            "func() {return_type} {{\n{}{}\n{}return {fallback}\n{}}}()",
+            pad(indent + 1),
+            body,
+            pad(indent + 1),
+            pad(indent)
+        )
+    }
+
     fn map_literal(&mut self, entries: &[MapEntry], whole: &Expr) -> String {
         let go_type = self
-            .type_of(whole)
-            .map(|ty| self.semantic_type(&ty))
+            .annotation_type(whole)
             .filter(|ty| ty.starts_with("map["))
             .unwrap_or_else(|| "map[interface{}]interface{}".to_owned());
         let parts: Vec<String> = entries
@@ -888,33 +1705,44 @@ impl<'a> Emitter<'a> {
         format!("{go_type}{{{}}}", parts.join(", "))
     }
 
-    fn call(&mut self, callee: &Expr, arguments: &[Expr]) -> String {
+    fn call(&mut self, callee: &Expr, arguments: &[Expr], whole: &Expr) -> String {
         let callee = match &callee.kind {
             ExprKind::TypeArguments { target, .. } => target.as_ref(),
             _ => callee,
         };
         if let ExprKind::Identifier(name) = &callee.kind {
+            // A call to an effectful function returns `(T, error)` in Go. No
+            // `(v, err)` lowering exists yet, so reject at every call site
+            // instead of emitting a multi-value expression where Go needs one.
+            if self.fallible_functions.contains(name) {
+                return self.reject(
+                    "NS8021",
+                    format!(
+                        "call to error-effect function '{name}' requires (value, error) handling, which the Go backend does not implement yet"
+                    ),
+                );
+            }
             match name.as_str() {
                 "Some" => {
                     return if arguments.len() == 1 {
-                        format!("astraSome({})", self.expression(&arguments[0]))
+                        let ty = self.constructor_type(whole);
+                        format!("astraSome[{ty}]({})", self.expression(&arguments[0]))
                     } else {
                         self.reject("NS8021", "Some expects exactly one argument")
                     };
                 }
                 "Ok" => {
                     return if arguments.len() == 1 {
-                        format!("astraOk({})", self.expression(&arguments[0]))
+                        let ty = self.constructor_type(whole);
+                        format!("astraOk[{ty}]({})", self.expression(&arguments[0]))
                     } else {
                         self.reject("NS8021", "Ok expects exactly one argument")
                     };
                 }
                 "Err" => {
                     return if arguments.len() == 1 {
-                        format!(
-                            "astraErr[interface{{}}]({})",
-                            self.expression(&arguments[0])
-                        )
+                        let ty = self.constructor_type(whole);
+                        format!("astraErr[{ty}]({})", self.expression(&arguments[0]))
                     } else {
                         self.reject("NS8021", "Err expects exactly one argument")
                     };
@@ -953,11 +1781,7 @@ impl<'a> Emitter<'a> {
                 }
                 _ => {}
             }
-            if self.type_names.contains(name) {
-                let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
-                return format!("{}({})", exported(name), args.join(", "));
-            }
-            if self.function_names.contains(name) {
+            if self.type_names.contains(name) || self.function_names.contains(name) {
                 let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
                 return format!("{}({})", exported(name), args.join(", "));
             }
@@ -969,7 +1793,10 @@ impl<'a> Emitter<'a> {
             let value = match args.len() {
                 0 => "nil".to_owned(),
                 1 => args[0].clone(),
-                _ => format!("astraTuple{}({})", args.len(), args.join(", ")),
+                _ => {
+                    self.check_tuple_arity(args.len());
+                    format!("astraTuple{}({})", args.len(), args.join(", "))
+                }
             };
             return format!(
                 "{}{{{}: {}Tag{}, Value: {}}}",
@@ -986,13 +1813,42 @@ impl<'a> Emitter<'a> {
                 if module == "io" {
                     return match member.as_str() {
                         "read_line" => "astraReadLine()".to_owned(),
+                        "read_int" => self.reject(
+                            "NS8021",
+                            "io.read_int is error-effectful and requires (value, error) handling",
+                        ),
                         _ => self.reject(
                             "NS8021",
                             format!("io.{member} is not supported by the Go backend first slice"),
                         ),
                     };
                 }
-                return format!("C.{}({})", exported(member), args.join(", "));
+                let key = (module.to_owned(), member.clone());
+                if !self.foreign_functions.contains(&key) {
+                    return self.reject(
+                        "NS8021",
+                        format!("undeclared foreign function {module}.{member}"),
+                    );
+                }
+                if self.fallible_foreign.contains(&key) {
+                    return self.reject(
+                        "NS8021",
+                        format!(
+                            "call to error-effect foreign function {module}.{member} requires (value, error) handling"
+                        ),
+                    );
+                }
+                let symbol = self.foreign_symbols.get(&key).cloned().unwrap_or_default();
+                if !is_c_identifier(&symbol) {
+                    return self.reject(
+                        "NS8021",
+                        format!("foreign symbol '{symbol}' is not a valid C identifier"),
+                    );
+                }
+                // The C spelling is preserved verbatim: no Go-style
+                // capitalization is applied to the symbol in the preamble or
+                // at the call site.
+                return format!("C.{symbol}({})", args.join(", "));
             }
             if let ExprKind::Identifier(name) = &target.kind {
                 if name == "Channel" || name == "Memory" {
@@ -1016,36 +1872,160 @@ impl<'a> Emitter<'a> {
     }
 
     fn method_call(&mut self, target: &Expr, member: &str, arguments: &[Expr]) -> String {
+        use astra_core::types::Type as Sem;
+        let target_ty = self.expr_sem_type(target);
+        let is_map = matches!(&target_ty, Some(Sem::Map(_, _)));
+        let is_slice = matches!(
+            &target_ty,
+            Some(Sem::Array(_) | Sem::Slice(_) | Sem::Bytes)
+        );
+        let is_fixed_array = matches!(&target_ty, Some(Sem::FixedArray(_, _)));
+        let is_str = matches!(&target_ty, Some(Sem::Str));
         let rendered_target = self.expression(target);
         let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
         let first = || args.first().cloned().unwrap_or_default();
+
+        // `checked_*` returns a Result and carries an OverflowError effect;
+        // neither shape is lowered yet, so never emit a plain arithmetic op.
+        if member.starts_with("checked_") {
+            return self.reject(
+                "NS8021",
+                format!("checked integer method '{member}' is not supported by the Go backend"),
+            );
+        }
+        if member.starts_with("wrapping_")
+            && !matches!(
+                member,
+                "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_div"
+            )
+        {
+            return self.reject(
+                "NS8021",
+                format!("integer method '{member}' has no Go lowering"),
+            );
+        }
+
         match member {
             "len" => format!("len({rendered_target})"),
-            "char_count" => format!("len([]rune({rendered_target}))"),
-            "push" => format!("astraPush({rendered_target}, {})", first()),
-            "insert" => format!(
-                "astraInsert({rendered_target}, {}, {})",
-                first(),
-                args.get(1).cloned().unwrap_or_default()
-            ),
-            "get" => format!("({rendered_target})[{}]", first()),
-            "contains_key" => format!("astraContains({rendered_target}, {})", first()),
-            "remove" => format!("delete({rendered_target}, {})", first()),
-            "slice" if args.len() == 2 => {
+            "char_count" => {
+                if !is_str {
+                    return self.reject(
+                        "NS8021",
+                        "char_count is only defined for str in the Go backend",
+                    );
+                }
+                format!("len([]rune({rendered_target}))")
+            }
+            "is_empty" => format!("len({rendered_target}) == 0"),
+            "push" => {
+                if !(is_slice || is_fixed_array) {
+                    return self.reject("NS8021", "push requires an array target");
+                }
+                format!("astraPush({rendered_target}, {})", first())
+            }
+            "insert" => {
+                if !is_map {
+                    return self.reject("NS8021", "insert requires a map target");
+                }
+                format!(
+                    "astraMapInsert({rendered_target}, {}, {})",
+                    first(),
+                    args.get(1).cloned().unwrap_or_default()
+                )
+            }
+            "get" => {
+                if is_map {
+                    format!("astraMapGet({rendered_target}, {})", first())
+                } else if is_slice {
+                    format!("astraSliceGet({rendered_target}, {})", first())
+                } else if is_fixed_array {
+                    format!("astraSliceGet(({rendered_target})[:], {})", first())
+                } else {
+                    self.reject("NS8021", "get requires a known map or array target")
+                }
+            }
+            "contains" | "contains_key" => {
+                if !is_map {
+                    return self.reject("NS8021", format!("{member} requires a map target"));
+                }
+                format!("astraContains({rendered_target}, {})", first())
+            }
+            "remove" => {
+                if !is_map {
+                    return self.reject("NS8021", "remove requires a map target");
+                }
+                format!("delete({rendered_target}, {})", first())
+            }
+            "slice" => {
+                if is_str || !matches!(target_ty, Some(_)) {
+                    // str.slice carries a SliceError effect; arrays and bytes
+                    // always succeed.
+                    return self.reject(
+                        "NS8021",
+                        "slice is not supported on str (SliceError effect) or an untyped target",
+                    );
+                }
+                if args.len() != 2 {
+                    return self.reject("NS8021", "slice expects two bounds");
+                }
                 format!("({rendered_target})[{}:{}]", args[0], args[1])
             }
-            "bytes" => format!("[]byte({rendered_target})"),
-            "chars" => format!("[]rune({rendered_target})"),
-            "to_int" => format!("astraParseInt({rendered_target})"),
-            "checked_add" => format!("({rendered_target}) + {}", first()),
-            "checked_sub" => format!("({rendered_target}) - {}", first()),
-            "wrapping_add" => format!("({rendered_target}) + {}", first()),
-            "wrapping_sub" => format!("({rendered_target}) - {}", first()),
-            _ => format!(
-                "{}.{}({})",
-                rendered_target,
-                exported(member),
-                args.join(", ")
+            "bytes" => {
+                if !is_str {
+                    return self.reject("NS8021", "bytes is only defined for str");
+                }
+                format!("[]byte({rendered_target})")
+            }
+            "chars" => self.reject(
+                "NS8021",
+                "str.chars returns [str] and has no Go lowering in this slice",
+            ),
+            "to_int" => self.reject(
+                "NS8021",
+                "str.to_int carries a ParseIntError effect and requires (value, error) handling",
+            ),
+            "byte_at" | "char_at" => self.reject(
+                "NS8021",
+                format!("str.{member} returns Option and has no Go lowering in this slice"),
+            ),
+            "is_some" => format!("({rendered_target}).Set"),
+            "is_none" => format!("!({rendered_target}).Set"),
+            "is_ok" => format!("({rendered_target}).Err == nil"),
+            "is_err" => format!("({rendered_target}).Err != nil"),
+            "unwrap" => match &target_ty {
+                Some(Sem::Option(_)) => format!("astraUnwrapOption({rendered_target})"),
+                Some(Sem::Result(_, _)) => format!("astraUnwrapResult({rendered_target})"),
+                _ => self.reject("NS8021", "unwrap requires a known Option or Result target"),
+            },
+            "unwrap_or" => match &target_ty {
+                Some(Sem::Option(_)) => format!(
+                    "astraUnwrapOptionOr({rendered_target}, {})",
+                    first()
+                ),
+                Some(Sem::Result(_, _)) => format!(
+                    "astraUnwrapResultOr({rendered_target}, {})",
+                    first()
+                ),
+                _ => self.reject("NS8021", "unwrap_or requires a known Option or Result target"),
+            },
+            "error" => {
+                if !matches!(&target_ty, Some(Sem::Result(_, _))) {
+                    return self.reject("NS8021", "error requires a Result target");
+                }
+                format!("({rendered_target}).Err")
+            }
+            "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_div" => {
+                let symbol = match member {
+                    "wrapping_add" => "+",
+                    "wrapping_sub" => "-",
+                    "wrapping_mul" => "*",
+                    _ => "/",
+                };
+                format!("({rendered_target}) {symbol} {}", first())
+            }
+            _ => self.reject(
+                "NS8021",
+                format!("method '{member}' has no Go lowering in this slice"),
             ),
         }
     }
@@ -1111,7 +2091,7 @@ impl<'a> Emitter<'a> {
                 let go_type = ty
                     .as_ref()
                     .map(|t| self.go_type(t))
-                    .or_else(|| self.type_of(value).map(|t| self.semantic_type(&t)));
+                    .or_else(|| self.annotation_type(value));
                 let name = local(name);
                 match go_type {
                     Some(ty) if !ty.is_empty() => {
@@ -1173,18 +2153,57 @@ impl<'a> Emitter<'a> {
                         )
                     }
                     _ => {
-                        let iterable = self.expression(iterable);
-                        format!(
-                            "{prefix}for _, {binding_name} := range {iterable} {}\n",
-                            self.block(body, indent)
-                        )
+                        use astra_core::types::Type as Sem;
+                        let iterable_ty = self.expr_sem_type(iterable);
+                        match &iterable_ty {
+                            // Go's native map range order is hash order, which
+                            // violates the language's insertion-order contract.
+                            Some(Sem::Map(_, _)) => {
+                                self.reject(
+                                    "NS8021",
+                                    "map iteration is not supported by the Go backend because native map order is nondeterministic",
+                                );
+                                String::new()
+                            }
+                            // Go ranges a string by byte offset and rune value;
+                            // Astra iterates characters as strings.
+                            Some(Sem::Str) => {
+                                self.reject(
+                                    "NS8021",
+                                    "str iteration is not supported by the Go backend first slice",
+                                );
+                                String::new()
+                            }
+                            Some(
+                                Sem::Array(_)
+                                | Sem::Slice(_)
+                                | Sem::FixedArray(_, _)
+                                | Sem::Bytes,
+                            ) => {
+                                let iterable = self.expression(iterable);
+                                format!(
+                                    "{prefix}for _, {binding_name} := range {iterable} {}\n",
+                                    self.block(body, indent)
+                                )
+                            }
+                            _ => {
+                                // Do not emit `range` over a value whose element
+                                // type is unknown: Go would bind a different
+                                // element shape than Astra promises.
+                                self.reject(
+                                    "NS8021",
+                                    "iteration requires a known array, slice, fixed array, or bytes type",
+                                );
+                                String::new()
+                            }
+                        }
                     }
                 }
             }
             StmtKind::Expr(expression) => match self.statement_expr(expression, indent) {
                 Some(rendered) => rendered,
                 None => {
-                    let rendered = self.expression(expression);
+                    let rendered = self.statement_expression(expression);
                     format!("{prefix}{rendered}\n")
                 }
             },
@@ -1245,12 +2264,6 @@ impl<'a> Emitter<'a> {
 
     fn foreign_module(&mut self, declaration: &astra_core::ast::ForeignModuleDecl) -> String {
         for function in &declaration.functions {
-            if function.error_set.len() > 1 {
-                self.reject(
-                    "NS8001",
-                    "multiple error effects are not supported by the Go backend first slice",
-                );
-            }
             if declaration.name == "io" {
                 if !function.parameters.is_empty() {
                     self.reject(
@@ -1272,19 +2285,65 @@ impl<'a> Emitter<'a> {
                 }
                 continue;
             }
-            let parameters: Vec<String> = function
-                .parameters
-                .iter()
-                .map(|parameter| format!("{} {}", c_type(&parameter.ty), local(&parameter.name)))
-                .collect();
-            let result = function
-                .return_type
-                .as_ref()
-                .map(c_type)
-                .unwrap_or_else(|| "void".to_owned());
+            if !function.error_set.is_empty() {
+                self.reject(
+                    "NS8001",
+                    format!(
+                        "foreign function {}.{} declares an error effect, which is not FFI-safe",
+                        declaration.name, function.name
+                    ),
+                );
+            }
+            // The C symbol is spelled exactly as declared; never apply Go
+            // capitalization to the C ABI name.
+            if !is_c_identifier(&function.name) {
+                self.reject(
+                    "NS8021",
+                    format!(
+                        "foreign symbol '{}' is not a valid C identifier",
+                        function.name
+                    ),
+                );
+                continue;
+            }
+            let mut parameters = Vec::new();
+            for parameter in &function.parameters {
+                match c_type(&parameter.ty) {
+                    Some("void") | None => {
+                        self.reject(
+                            "NS8001",
+                            format!(
+                                "foreign function {}.{} uses non-FFI-safe parameter type '{}'",
+                                declaration.name,
+                                function.name,
+                                format!("{:?}", parameter.ty.kind)
+                            ),
+                        );
+                    }
+                    Some(ty) => parameters.push(ty.to_owned()),
+                }
+            }
+            let result = match &function.return_type {
+                None => "void".to_owned(),
+                Some(ty) => match c_type(ty) {
+                    Some(result) => result.to_owned(),
+                    None => {
+                        self.reject(
+                            "NS8001",
+                            format!(
+                                "foreign function {}.{} uses non-FFI-safe return type '{}'",
+                                declaration.name,
+                                function.name,
+                                format!("{:?}", ty.kind)
+                            ),
+                        );
+                        "void".to_owned()
+                    }
+                },
+            };
             self.cgo_declarations.insert(format!(
                 "extern {result} {}({});",
-                exported(&function.name),
+                function.name,
                 parameters.join(", ")
             ));
         }
@@ -1292,6 +2351,16 @@ impl<'a> Emitter<'a> {
     }
 
     fn item(&mut self, item: &Item) -> String {
+        if item
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name == "export_as")
+        {
+            self.reject(
+                "NS8021",
+                "@export_as generic instantiation is not supported by the Go backend first slice",
+            );
+        }
         let attributes: Vec<String> = item
             .attributes
             .iter()
@@ -1304,7 +2373,10 @@ impl<'a> Emitter<'a> {
                 "NS8021",
                 "cross-module imports are not supported by the Go backend first slice",
             ),
-            ItemKind::Export(_) => String::new(),
+            ItemKind::Export(_) => self.reject(
+                "NS8021",
+                "export declarations are not supported by the Go backend first slice",
+            ),
             ItemKind::Function(function) => {
                 let name = if function.name == "main" {
                     if !function.parameters.is_empty()

@@ -329,6 +329,23 @@ extern int8_t  astra_mul_i8(int8_t a, int8_t b);
 extern int16_t astra_mul_i16(int16_t a, int16_t b);
 extern int32_t astra_mul_i32(int32_t a, int32_t b);
 extern int64_t astra_mul_i64(int64_t a, int64_t b);
+extern intptr_t astra_add_isize(intptr_t a, intptr_t b);
+extern intptr_t astra_sub_isize(intptr_t a, intptr_t b);
+extern intptr_t astra_mul_isize(intptr_t a, intptr_t b);
+/* Signed division/remainder helpers. C leaves MIN / -1 and MIN % -1
+   undefined (and the hardware trap on x86), so the wrapping policy routes
+   plain `/` and `%` through these helpers: a zero divisor panics, MIN/-1
+   division wraps to MIN and MIN%-1 yields 0. */
+extern int8_t  astra_div_i8(int8_t a, int8_t b);
+extern int16_t astra_div_i16(int16_t a, int16_t b);
+extern int32_t astra_div_i32(int32_t a, int32_t b);
+extern int64_t astra_div_i64(int64_t a, int64_t b);
+extern intptr_t astra_div_isize(intptr_t a, intptr_t b);
+extern int8_t  astra_rem_i8(int8_t a, int8_t b);
+extern int16_t astra_rem_i16(int16_t a, int16_t b);
+extern int32_t astra_rem_i32(int32_t a, int32_t b);
+extern int64_t astra_rem_i64(int64_t a, int64_t b);
+extern intptr_t astra_rem_isize(intptr_t a, intptr_t b);
 #endif /* NS_RUNTIME_HEADER */
 "#;
 
@@ -1975,6 +1992,36 @@ ASTRA_WRAP(astra_mul_i8, int8_t, uint8_t, *)
 ASTRA_WRAP(astra_mul_i16, int16_t, uint16_t, *)
 ASTRA_WRAP(astra_mul_i32, int32_t, uint32_t, *)
 ASTRA_WRAP(astra_mul_i64, int64_t, uint64_t, *)
+ASTRA_WRAP(astra_add_isize, intptr_t, uintptr_t, +)
+ASTRA_WRAP(astra_sub_isize, intptr_t, uintptr_t, -)
+ASTRA_WRAP(astra_mul_isize, intptr_t, uintptr_t, *)
+
+/* Signed `/` and `%` are undefined for MIN / -1 and MIN % -1. Under the
+   wrapping policy the former yields MIN and the latter 0; a zero divisor
+   keeps the backend's existing panic behavior. */
+#define ASTRA_SAFE_DIV(name, type, min) \
+    type name(type a, type b) { \
+        if (b == 0) astra_panic("division by zero"); \
+        if (a == (min) && b == (type)-1) return (min); \
+        return (type)(a / b); \
+    }
+#define ASTRA_SAFE_REM(name, type, min) \
+    type name(type a, type b) { \
+        if (b == 0) astra_panic("division by zero"); \
+        if (a == (min) && b == (type)-1) return (type)0; \
+        return (type)(a % b); \
+    }
+
+ASTRA_SAFE_DIV(astra_div_i8, int8_t, INT8_MIN)
+ASTRA_SAFE_DIV(astra_div_i16, int16_t, INT16_MIN)
+ASTRA_SAFE_DIV(astra_div_i32, int32_t, INT32_MIN)
+ASTRA_SAFE_DIV(astra_div_i64, int64_t, INT64_MIN)
+ASTRA_SAFE_DIV(astra_div_isize, intptr_t, INTPTR_MIN)
+ASTRA_SAFE_REM(astra_rem_i8, int8_t, INT8_MIN)
+ASTRA_SAFE_REM(astra_rem_i16, int16_t, INT16_MIN)
+ASTRA_SAFE_REM(astra_rem_i32, int32_t, INT32_MIN)
+ASTRA_SAFE_REM(astra_rem_i64, int64_t, INT64_MIN)
+ASTRA_SAFE_REM(astra_rem_isize, intptr_t, INTPTR_MIN)
 "#;
 
 /// Complete `astra_host.c` translation unit.

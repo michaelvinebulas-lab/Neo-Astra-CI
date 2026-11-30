@@ -375,22 +375,32 @@ impl ExplainResponse {
     }
 }
 
+/// Mirrors `astra-codegen-c::ty::sanitize` so artifact filenames match the
+/// symbol stems embedded in generated `#include` directives.
+fn sanitize_artifact_stem(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else if ch.is_ascii() {
+            out.push('_');
+        } else {
+            out.push_str(&format!("_u{:x}_", ch as u32));
+        }
+    }
+    if out.is_empty() {
+        out.push('_');
+    }
+    out
+}
+
 /// Derives a stem name from a source path for output file naming
 /// (e.g. `"src/app/main.ns"` → `"main"`).
 fn module_stem(path: &str) -> String {
     let base = path.rsplit(&['/', '\\'][..]).next().unwrap_or(path);
     let base = base.strip_suffix(".ns").unwrap_or(base);
-    let filtered: String = base
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if filtered.is_empty() {
+    let filtered = sanitize_artifact_stem(base);
+    if filtered == "_" {
         "module".to_owned()
     } else {
         filtered
@@ -997,11 +1007,9 @@ pub fn compile_project(request: &ProjectCompileRequest) -> ProjectCompileRespons
                 // Strip a trailing `.ns` before replacing separators so the
                 // artifact filename matches the stem used for symbol
                 // qualification and `#include` directives in the emitter.
-                let stem = entry
-                    .key
-                    .strip_suffix(".ns")
-                    .unwrap_or(&entry.key)
-                    .replace(['/', '.', '-'], "_");
+                let stem = sanitize_artifact_stem(
+                    entry.key.strip_suffix(".ns").unwrap_or(&entry.key),
+                );
                 let c_filename = format!("{stem}.c");
                 let h_filename = format!("{stem}.h");
                 modules.push(ModuleCompileArtifact {
@@ -1060,7 +1068,20 @@ impl FrontendCompiler {
     pub fn compile(&self, request: &CompileRequest) -> CompileResponse {
         if !matches!(
             request.target.as_str(),
-            "js" | "ts" | "c" | "rust" | "go" | "lua" | "ruby" | "java" | "wasm" | "mc"
+            "js"
+                | "ts"
+                | "c"
+                | "rust"
+                | "go"
+                | "lua"
+                | "ruby"
+                | "java"
+                | "wasm"
+                | "wasm-web"
+                | "wasm-wasi"
+                | "mc"
+                | "mc-x86_64"
+                | "mc-aarch64"
         ) {
             return CompileResponse::failure(vec![
                 Diagnostic::error(
@@ -1071,7 +1092,7 @@ impl FrontendCompiler {
                     ),
                 )
                 .with_hint(
-                    "Use 'js', 'ts', 'c', 'rust', 'go', 'lua', 'ruby', 'java', 'wasm', or 'mc'.",
+                    "Use 'js', 'ts', 'c', 'rust', 'go', 'lua', 'ruby', 'java', 'wasm'/'wasm-web'/'wasm-wasi', or 'mc'/'mc-x86_64'/'mc-aarch64'.",
                 ),
             ])
             .with_metadata(json!({
@@ -1383,7 +1404,10 @@ impl FrontendCompiler {
                                                 ]);
                                             }
                                         }
-                                    } else if request.target == "wasm" {
+                                    } else if matches!(
+                                        request.target.as_str(),
+                                        "wasm" | "wasm-web" | "wasm-wasi"
+                                    ) {
                                         let wasm_module = WasmModule {
                                             name: checked.module.name.clone(),
                                             ast: module.clone(),
@@ -1397,10 +1421,11 @@ impl FrontendCompiler {
                                                 }
                                             },
                                         };
-                                        let target = if request.mode == Some(Mode::Web) {
-                                            WasmTarget::Web
-                                        } else {
-                                            WasmTarget::Wasi
+                                        let target = match request.target.as_str() {
+                                            "wasm-web" => WasmTarget::Web,
+                                            "wasm-wasi" => WasmTarget::Wasi,
+                                            _ if request.mode == Some(Mode::Web) => WasmTarget::Web,
+                                            _ => WasmTarget::Wasi,
                                         };
                                         match wasm_backend::generate(&wasm_module, target) {
                                             Ok(generated) => {
@@ -1422,8 +1447,15 @@ impl FrontendCompiler {
                                                 ]);
                                             }
                                         }
-                                    } else if request.target == "mc" {
-                                        let target = McTarget::X86_64;
+                                    } else if matches!(
+                                        request.target.as_str(),
+                                        "mc" | "mc-x86_64" | "mc-aarch64"
+                                    ) {
+                                        let target = if request.target == "mc-aarch64" {
+                                            McTarget::AArch64
+                                        } else {
+                                            McTarget::X86_64
+                                        };
                                         match mc_backend::lower(&module) {
                                             Ok(lowered) => match mc_backend::emit_object(&lowered, target) {
                                                 Ok(object) => {
@@ -2009,7 +2041,7 @@ mod tests {
         assert!(ruby.contains(r#""type":"ruby-source""#), "{ruby}");
 
         let java = process_json(
-            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"java","mode":"core"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.demo\nfn main() -> i32 { return 42 }\n"},"target":"java","mode":"core"}}"#,
         );
         assert!(java.contains(r#""type":"java-source""#), "{java}");
 
@@ -2465,5 +2497,24 @@ mod tests {
         );
         assert!(output.contains(r#""ok":false"#), "{output}");
         assert!(output.contains("NS2001"), "expected NS2001: {output}");
+    }
+
+    #[test]
+    fn explicit_wasm_web_target_is_accepted() {
+        let output = process_json(
+            r#"{"jsonrpc":"2.0","id":25,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\npub fn main() -> i32 { return 42 }\n"},"target":"wasm-web","mode":"core"}}"#,
+        );
+        assert!(output.contains(r#""artifacts":[{""#), "{output}");
+        assert!(output.contains(r#""type":"wat-source""#), "{output}");
+        assert!(!output.contains(r#""astra_print""#), "{output}");
+    }
+
+    #[test]
+    fn explicit_mc_aarch64_target_is_accepted() {
+        let output = process_json(
+            r#"{"jsonrpc":"2.0","id":26,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\npub fn main() -> i32 { return 42 }\n"},"target":"mc-aarch64","mode":"core"}}"#,
+        );
+        assert!(output.contains(r#""artifacts":[{""#), "{output}");
+        assert!(output.contains(r#""type":"machine-code""#), "{output}");
     }
 }

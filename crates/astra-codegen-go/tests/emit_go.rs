@@ -3,11 +3,14 @@
 //! The `go` toolchain is deliberately not required: these tests assert the
 //! emitted strings, the stable rejection codes, and determinism.
 
-use astra_codegen_go::{generate, GeneratedGo, GoModule, IntegerPolicy, TARGET};
-use astra_core::ast::Module;
+use astra_codegen_go::{generate, BackendError, GeneratedGo, GoModule, IntegerPolicy, TARGET};
+use astra_core::ast::{ExprKind, Module, StmtKind};
+use astra_core::checker::{check_source, CheckOptions, TypeAnnotation};
 use astra_core::edition::Edition;
+use astra_core::mode::Mode;
 use astra_core::parser::{parse, parse_with_options, ParseOptions};
 use astra_core::span::Span;
+use astra_core::types::Type;
 
 fn go_module(ast: Module, policy: IntegerPolicy, manual: bool) -> GoModule {
     let name = if ast.name.is_empty() {
@@ -68,6 +71,68 @@ fn try_emit_with(
 
 fn emit(source: &str) -> GeneratedGo {
     try_emit_source(source, IntegerPolicy::Wrapping, false).expect("emission should succeed")
+}
+
+/// Emits from a checked module so annotations drive type-directed lowering.
+fn try_emit_checked(source: &str, edition: Edition) -> Result<GeneratedGo, BackendError> {
+    let checked = check_source(source, CheckOptions::new(Mode::Core).with_edition(edition))
+        .unwrap_or_else(|diagnostics| {
+            panic!("check failed for {source:?}: {diagnostics:?}")
+        });
+    let name = if checked.module.name.is_empty() {
+        "app.test".to_owned()
+    } else {
+        checked.module.name.clone()
+    };
+    let ast = parse_with_options(source, ParseOptions { edition })
+        .unwrap_or_else(|error| panic!("parse failed for {source:?}: {error:?}"));
+    generate(&GoModule {
+        name,
+        ast,
+        hir: checked.module,
+        annotations: checked.annotations,
+        manual_memory_scopes: checked.manual_memory_scopes,
+        integer_policy: IntegerPolicy::Wrapping,
+    })
+}
+
+fn try_emit_with_annotations(
+    source: &str,
+    annotations: Vec<TypeAnnotation>,
+) -> Result<GeneratedGo, BackendError> {
+    let ast = parse(source).unwrap_or_else(|error| panic!("parse failed: {error:?}"));
+    generate(&GoModule {
+        name: "app.test".to_owned(),
+        ast,
+        hir: astra_core::hir::Module {
+            name: "app.test".to_owned(),
+            ..Default::default()
+        },
+        annotations,
+        manual_memory_scopes: Vec::new(),
+        integer_policy: IntegerPolicy::Wrapping,
+    })
+}
+
+fn expect_rejected(source: &str, code: &str) {
+    let error = try_emit_source(source, IntegerPolicy::Wrapping, false)
+        .expect_err("source should be rejected");
+    assert!(error.contains(code), "{source} -> {error}");
+}
+
+fn first_expr_span(module: &Module, name: &str) -> Span {
+    for item in &module.items {
+        if let astra_core::ast::ItemKind::Function(function) = &item.kind {
+            for statement in &function.body.statements {
+                if let StmtKind::Let { value, .. } = &statement.kind {
+                    if matches!(&value.kind, ExprKind::Identifier(found) if found == name) {
+                        return value.span;
+                    }
+                }
+            }
+        }
+    }
+    panic!("no expression found for {name}");
 }
 
 #[test]
@@ -166,8 +231,8 @@ fn literals_collections_and_patterns_emit_go_constructs() {
     assert!(source.contains("map[interface{}]interface{}{\"a\": 1}"));
     assert!(source.contains("astraTuple2(1, true)"));
     assert!(source.contains("(values)[0]"));
-    assert!(source.contains("astraSome(1)"));
-    assert!(source.contains("astraOk(1)"));
+    assert!(source.contains("astraSome[interface{}](1)"));
+    assert!(source.contains("astraOk[interface{}](1)"));
     assert!(source.contains("astraErr[interface{}](\"bad\")"));
     assert!(source.contains("len(profile.Name)"));
     assert!(source.contains("astraAssert(true, \"ok\")"));
@@ -191,14 +256,14 @@ fn mutation_builtins_and_foreign_modules_emit_go_calls() {
     );
     let source = generated.source;
     assert!(source.contains("/*\n#include <stdint.h>"));
-    assert!(source.contains("extern int32_t Add(int32_t a, int32_t b);"));
+    assert!(source.contains("extern int32_t add(int32_t, int32_t);"));
     assert!(source.contains("import \"C\""));
     assert!(source.contains("values = append(values, 3)"));
     assert!(source.contains("scores[\"b\"] = 2"));
     assert!(source.contains("delete(scores, \"a\")"));
-    assert!(source.contains("astraPrint((scores)[\"b\"])"));
+    assert!(source.contains("astraPrint(astraMapGet(scores, \"b\"))"));
     assert!(source.contains("len(values)"));
-    assert!(source.contains("astraPrintln(C.Add(1, 2))"));
+    assert!(source.contains("astraPrintln(C.add(1, 2))"));
 }
 
 #[test]
@@ -318,4 +383,235 @@ fn emission_is_deterministic_and_materializes_a_module() {
         std::fs::read_to_string(&mod_path).expect("read go.mod"),
         first.manifest
     );
+}
+
+#[test]
+fn maps_presence_get_index_and_contains_are_lowered_consistently() {
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             let scores = {\"a\": 1}\n\
+             println(scores.get(\"a\").is_some())\n\
+             println(scores.contains(\"a\"))\n\
+             println(scores.contains_key(\"b\"))\n\
+             println(scores[\"a\"])\n\
+             println(scores.insert(\"b\", 2).is_some())\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("astraMapGet(scores, \"a\")"), "{source}");
+    assert!(source.contains("(astraMapGet(scores, \"a\")).Set"), "{source}");
+    assert_eq!(source.matches("astraContains(scores,").count(), 2);
+    assert!(source.contains("astraMapIndex(scores, \"a\")"), "{source}");
+    assert!(source.contains("astraMapInsert(scores, \"b\", 2)"), "{source}");
+    assert!(source.contains("func astraMapGet["), "{source}");
+    assert!(source.contains("func astraMapIndex["), "{source}");
+
+    expect_rejected(
+        "pub fn main() -> i32 {\n\
+             let scores = {\"a\": 1}\n\
+             for key in scores { println(key) }\n\
+             return 0\n\
+         }",
+        "NS8021",
+    );
+}
+
+#[test]
+fn every_error_effect_call_is_rejected_with_ns8021() {
+    // User function with an error effect.
+    expect_rejected(
+        "fn divide(a: i32, b: i32) -> i32 ! ParseIntError { return a / b }\n\
+         pub fn main() -> i32 { println(divide(1, 2)); return 0 }",
+        "NS8021",
+    );
+    // Fallible builtins and methods.
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"1\"; println(s.to_int()); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"abc\"; println(s.slice(0, 1)); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).checked_add(2)); return 0 }",
+        "NS8021",
+    );
+    // Host and foreign functions with error effects.
+    expect_rejected(
+        "foreign module io { fn read_int() -> i32 ! ParseIntError }\n\
+         pub fn main() -> i32 { println(io.read_int()); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "foreign module host { fn get() -> i32 ! ParseIntError }\n\
+         pub fn main() -> i32 { println(host.get()); return 0 }",
+        "NS8001",
+    );
+}
+
+#[test]
+fn option_and_result_constructors_use_checked_type_arguments() {
+    let generated = try_emit_checked(
+        "struct Missing { reason: str }\n\
+         pub fn main() -> i32 {\n\
+             let none: Option<i32> = None\n\
+             let some: Option<i32> = Some(1)\n\
+             let ok: Result<i32, ParseIntError> = Ok(1)\n\
+             let bad: Result<i32, Missing> = Err(Missing { reason: \"no\" })\n\
+             return 0\n\
+         }",
+        Edition::V0_1,
+    )
+    .expect("checked emission should succeed");
+    assert!(generated.source.contains("astraNone[int32]()"), "{}", generated.source);
+    assert!(generated.source.contains("astraSome[int32](1)"), "{}", generated.source);
+    assert!(generated.source.contains("astraOk[int32](1)"), "{}", generated.source);
+    assert!(generated.source.contains("astraErr[int32]("), "{}", generated.source);
+}
+
+#[test]
+fn value_position_if_and_block_use_iifes_while_statement_position_stays_a_statement() {
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             let picked = if true { 1 } else { 2 }\n\
+             let nested = {\n\
+                 let inner = 3\n\
+                 inner\n\
+             }\n\
+             println(picked)\n\
+             println(nested)\n\
+             if true { println(4) }\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("func() interface{} {"), "{source}");
+    assert!(source.matches("if true {").count() >= 2, "{source}");
+    assert!(source.contains("return 1"), "{source}");
+    assert!(source.contains("return inner"), "{source}");
+    assert!(source.contains("astraPrintln(4)"), "{source}");
+}
+
+#[test]
+fn checked_methods_and_unknown_methods_are_rejected() {
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).checked_sub(2)); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).wrapping_neg()); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).mystery_method()); return 0 }",
+        "NS8021",
+    );
+    let generated = emit("pub fn main() -> i32 { println((1).wrapping_mul(2)); return 0 }");
+    assert!(generated.source.contains("(1) * 2"), "{}", generated.source);
+}
+
+#[test]
+fn cgo_declarations_reject_non_ffi_safe_types_and_keep_spelling() {
+    expect_rejected(
+        "foreign module host { fn send(text: str) }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    expect_rejected(
+        "foreign module host { fn data() -> [i32] }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    expect_rejected(
+        "foreign module host { fn data() -> {str: i32} }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    expect_rejected(
+        "foreign module host { fn get() -> i32 ! ParseIntError }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    let generated = emit(
+        "foreign module host { fn c_add(a: i32, b: i32) -> i32 }\n\
+         pub fn main() -> i32 { println(host.c_add(1, 2)); return 0 }",
+    );
+    assert!(
+        generated
+            .source
+            .contains("extern int32_t c_add(int32_t, int32_t);"),
+        "{}",
+        generated.source
+    );
+    assert!(generated.source.contains("C.c_add(1, 2)"), "{}", generated.source);
+}
+
+#[test]
+fn export_items_and_export_as_are_rejected() {
+    expect_rejected(
+        "fn helper() -> i32 { return 1 }\nexport { helper }\npub fn main() -> i32 { return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "@export_as(\"ns_id\", T = i32)\n\
+         pub fn id<T>(value: T) -> T { return value }\n\
+         pub fn main() -> i32 { return 0 }",
+        "NS8021",
+    );
+}
+
+#[test]
+fn helper_namespace_and_generated_temporaries_are_hygienic() {
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             let astraPrintln = 1\n\
+             let __astra_tmp_1 = 2\n\
+             let picked = match __astra_tmp_1 { 0 => 1, _ => 2 }\n\
+             println(astraPrintln)\n\
+             println(picked)\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("astraUser_astraPrintln"), "{source}");
+    assert!(source.contains("astraPrintln(astraUser_astraPrintln)"), "{source}");
+    assert!(source.contains("__astra_tmp_2 :="), "{source}");
+}
+
+#[test]
+fn string_method_effects_are_rejected() {
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"abc\"; println(s.byte_at(0)); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"abc\"; println(s.char_at(0)); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"abc\"; println(s.chars()); return 0 }",
+        "NS8021",
+    );
+}
+
+#[test]
+fn tuple_arities_outside_two_and_three_are_rejected() {
+    expect_rejected(
+        "pub fn main() -> i32 { let quad = (1, 2, 3, 4); println(quad.0); return 0 }",
+        "NS8001",
+    );
+}
+
+#[test]
+fn unsupported_semantic_types_are_rejected_instead_of_becoming_interface() {
+    let source = "pub fn main() -> i32 { let value = unknown; return 0 }";
+    let ast = parse(source).expect("parse should succeed");
+    let span = first_expr_span(&ast, "unknown");
+    let error = try_emit_with_annotations(
+        source,
+        vec![TypeAnnotation {
+            span,
+            ty: Type::Unknown,
+        }],
+    )
+    .expect_err("an unknown semantic type must be rejected");
+    assert!(error.code.contains("NS8001"), "{error:?}");
 }

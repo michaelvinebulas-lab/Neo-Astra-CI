@@ -197,9 +197,11 @@ Within `NS`, the second digit is the phase:
 | `NS8022` | Fixed-size arrays are not supported by the C backend first slice |
 | `NS8024` | Printing this value type is not supported by the C backend first slice |
 | `NS8025` | The tuple type is unavailable for this tuple expression in the C backend |
+| `NS8026` | A cross-module call to a generic function is unsupported by the C backend first slice |
+| `NS8027` | Duplicate script export symbol or `@export_as` symbol across the artifact |
 | `NS8099` | `Never` appears as a stored type, which the C backend cannot emit |
 
-Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8026`–`NS8098`.
+Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8028`–`NS8098`.
 
 ---
 

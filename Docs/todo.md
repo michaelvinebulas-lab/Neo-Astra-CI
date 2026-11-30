@@ -548,6 +548,19 @@ Evidence:
       `09` parity/fuzz scope recorded.
 - [x] `10` opt-in migration with C fallback; `11` docs and rollback plan.
 
+### Adversarial hardening
+
+Evidence:
+[`Report/LanguageSurfaces-1.4-Hardening.md`](Report/LanguageSurfaces-1.4-Hardening.md)
+and [`Report/LanguageSurfaces-1.4-TypeMaps.md`](Report/LanguageSurfaces-1.4-TypeMaps.md).
+
+- [x] Two read-only agents per target family (breaker + auditor) reported
+      concrete reproducers; all fixes were applied centrally.
+- [x] Fixed injection/security defects, malformed output, silent miscompiles,
+      and toolchain/path containment issues across all nine surfaces.
+- [ ] Close the remaining documented first-slice gaps per backend; a dedicated
+      implementation agent now owns each surface.
+
 ### Exit gate
 
 - [x] All 1.4 decision records and task lists are checked with committed

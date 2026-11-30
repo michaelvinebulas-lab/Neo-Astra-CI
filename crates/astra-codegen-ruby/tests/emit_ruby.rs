@@ -4,12 +4,13 @@
 //! shape of the emitted source (and the stable rejection codes) rather than
 //! executing the generated program.
 
-use astra_codegen_ruby::{GeneratedRuby, IntegerPolicy, RubyModule, TARGET, generate};
-use astra_core::checker::{CheckOptions, check_resolved};
+use astra_codegen_ruby::{generate, GeneratedRuby, IntegerPolicy, RubyModule, TARGET};
+use astra_core::checker::{check_resolved, CheckOptions};
 use astra_core::edition::Edition;
 use astra_core::mode::Mode;
-use astra_core::parser::{ParseOptions, parse, parse_with_options};
+use astra_core::parser::{parse, parse_with_options, ParseOptions};
 use astra_core::resolver::resolve_module;
+use std::process::Command;
 
 fn compile_source(
     source: &str,
@@ -17,8 +18,7 @@ fn compile_source(
     mode: Mode,
 ) -> Result<GeneratedRuby, String> {
     let module = parse(source).map_err(|error| format!("parse failed: {error:?}"))?;
-    let resolved =
-        resolve_module(&module).map_err(|error| format!("resolve failed: {error:?}"))?;
+    let resolved = resolve_module(&module).map_err(|error| format!("resolve failed: {error:?}"))?;
     let checked = check_resolved(&module, &resolved, CheckOptions::new(mode))
         .map_err(|error| format!("type check failed: {error:?}"))?;
     let ruby_module = RubyModule {
@@ -41,8 +41,13 @@ fn emit_with_mode(source: &str, mode: Mode) -> GeneratedRuby {
 }
 
 fn emit_v02(source: &str) -> GeneratedRuby {
-    let module = parse_with_options(source, ParseOptions { edition: Edition::V0_2 })
-        .expect("v0.2 parse should succeed");
+    let module = parse_with_options(
+        source,
+        ParseOptions {
+            edition: Edition::V0_2,
+        },
+    )
+    .expect("v0.2 parse should succeed");
     let resolved = resolve_module(&module).expect("resolve should succeed");
     let checked = check_resolved(&module, &resolved, CheckOptions::new(Mode::Core))
         .expect("type check should succeed");
@@ -100,14 +105,23 @@ fn structs_enums_and_maps_emit_classes_and_hashes() {
     let source = &generated.source;
     assert!(source.contains("class User"), "{source}");
     assert!(source.contains("attr_accessor :id, :name"), "{source}");
-    assert!(source.contains("def initialize(id: nil, name: nil)"), "{source}");
+    assert!(
+        source.contains("def initialize(id: nil, name: nil)"),
+        "{source}"
+    );
     assert!(source.contains("module State"), "{source}");
     assert!(source.contains("class Idle"), "{source}");
     assert!(source.contains("class Ready"), "{source}");
     assert!(source.contains("attr_reader :reason"), "{source}");
-    assert!(source.contains("# enum constants: State::Idle, State::Ready"), "{source}");
+    assert!(
+        source.contains("# enum constants: State::Idle, State::Ready"),
+        "{source}"
+    );
     assert!(source.contains("{ \"a\" => 1 }"), "{source}");
-    assert!(source.contains("AstraRT.hash_insert(scores, \"b\", 2)"), "{source}");
+    assert!(
+        source.contains("AstraRT.hash_insert(scores, \"b\", 2)"),
+        "{source}"
+    );
     assert!(source.contains("AstraRT.bytes_new(2)"), "{source}");
     assert!(source.contains("scores.length"), "{source}");
 }
@@ -252,7 +266,10 @@ fn wrappers_and_io_emit_runtime_calls() {
     assert!(source.contains("AstraRT::Result.ok(2)"), "{source}");
     assert!(source.contains("AstraRT::Result.err(\"oops\")"), "{source}");
     assert!(source.contains("AstraRT.print(\"value\")"), "{source}");
-    assert!(source.contains("AstraRT.assert_cond(true, \"assertion failed\")"), "{source}");
+    assert!(
+        source.contains("AstraRT.assert_cond(true, \"assertion failed\")"),
+        "{source}"
+    );
 }
 
 #[test]
@@ -282,7 +299,10 @@ pub fn main() -> i32 {
     assert!(source.contains("AstraRT.str_slice(s, 1, 3)"), "{source}");
     assert!(source.contains("a.push(3)"), "{source}");
     assert!(source.contains("a.length"), "{source}");
-    assert!(source.contains("AstraRT.hash_insert(h, \"b\", 2)"), "{source}");
+    assert!(
+        source.contains("AstraRT.hash_insert(h, \"b\", 2)"),
+        "{source}"
+    );
     assert!(source.contains("AstraRT.hash_get(h, \"b\")"), "{source}");
 }
 
@@ -305,16 +325,35 @@ fn wrapping_arithmetic_uses_masked_runtime_helper() {
 }
 
 #[test]
-fn foreign_modules_are_rejected_instead_of_raising_at_runtime() {
-    let error = compile_source(
+fn foreign_modules_delegate_to_the_required_namespace() {
+    let generated = emit_with_mode(
         "foreign module host { fn add(a: i32, b: i32) -> i32 }\n\
          pub fn main() -> i32 { println(host.add(1, 2)); return 0 }",
-        IntegerPolicy::Wrapping,
         Mode::System,
-    )
-    .expect_err("foreign modules must be rejected");
-    assert!(error.contains("NS8021"), "{error}");
-    assert!(error.contains("foreign modules"), "{error}");
+    );
+    let source = &generated.source;
+    assert!(source.contains("require 'host'"), "{source}");
+    assert!(source.contains("Host.add(1, 2)"), "{source}");
+    assert!(!source.contains("foreign_call"), "{source}");
+}
+
+#[test]
+fn builtin_errors_are_nominal_classes_with_typed_payloads() {
+    let generated = emit("pub fn main() -> i32 { return 0 }");
+    let source = &generated.source;
+    for name in [
+        "SliceError",
+        "ParseIntError",
+        "OverflowError",
+        "ChannelError",
+        "TaskError",
+    ] {
+        assert!(
+            source.contains(&format!("class {name} < AstraError")),
+            "{source}"
+        );
+        assert!(source.contains("attr_reader :_0"), "{source}");
+    }
 }
 
 #[test]
@@ -352,6 +391,61 @@ fn generated_source_round_trips_through_a_tempfile() {
     std::fs::write(&path, &generated.source).expect("write generated source");
     let read_back = std::fs::read_to_string(&path).expect("read generated source");
     assert_eq!(read_back, generated.source);
+}
+
+#[test]
+fn generated_source_passes_ruby_c_when_interpreter_is_available() {
+    if Command::new("ruby").arg("--version").output().is_err() {
+        // No Ruby toolchain on this host; the structural tests still apply.
+        return;
+    }
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             let text = \"héllo\"\n\
+             let values = [1, 2, 3]\n\
+             let scores = {\"a\": 1}\n\
+             println(text.len())\n\
+             println(values.len())\n\
+             println(scores.len())\n\
+             return 0\n\
+         }",
+    );
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("main.rb");
+    std::fs::write(&path, &generated.source).expect("write generated source");
+    let output = Command::new("ruby")
+        .arg("-c")
+        .arg(&path)
+        .output()
+        .expect("run ruby -c");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "ruby -c failed: {stderr}");
+}
+
+#[test]
+fn generated_source_runs_under_ruby_when_interpreter_is_available() {
+    if Command::new("ruby").arg("--version").output().is_err() {
+        return;
+    }
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             println(\"hello from ruby\")\n\
+             println(1 + 2)\n\
+             return 0\n\
+         }",
+    );
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("main.rb");
+    std::fs::write(&path, &generated.source).expect("write generated source");
+    let output = Command::new("ruby")
+        .arg(&path)
+        .output()
+        .expect("run generated Ruby");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "ruby run failed: {stderr}");
+    assert!(stdout.contains("hello from ruby"), "stdout: {stdout}");
+    assert!(stdout.contains('3'), "stdout: {stdout}");
 }
 
 // ── Stable rejections ─────────────────────────────────────────────────────────
@@ -451,7 +545,10 @@ fn channel_type_is_rejected() {
 
 #[test]
 fn imports_are_rejected() {
-    let error = rejection("import std.io\npub fn main() -> i32 { return 0 }", Mode::Core);
+    let error = rejection(
+        "import std.io\npub fn main() -> i32 { return 0 }",
+        Mode::Core,
+    );
     assert!(error.contains("NS8021"), "{error}");
     assert!(error.contains("import"), "{error}");
 }
@@ -476,4 +573,310 @@ fn multiple_error_effects_are_rejected() {
     );
     assert!(error.contains("NS8001"), "{error}");
     assert!(error.contains("multiple error"), "{error}");
+}
+
+// ── 1.4 gap regressions ───────────────────────────────────────────────────────
+
+#[test]
+fn map_and_array_get_and_map_insert_use_option_presence() {
+    let generated = emit(
+        r#"
+pub fn main() -> i32 {
+    let mut m = {"a": 1}
+    let previous = m.insert("b", 2)
+    match m.get("b") {
+        Some(value) => println(value)
+        None => println("none")
+    }
+    let mut a = [1, 2]
+    match a.get(1) {
+        Some(value) => println(value)
+        None => println("none")
+    }
+    return 0
+}
+"#,
+    );
+    let source = &generated.source;
+    // The emitter distinguishes a keyed map lookup from an indexed array get.
+    assert!(source.contains("AstraRT.hash_get(m, \"b\")"), "{source}");
+    assert!(source.contains("AstraRT.array_get(a, 1)"), "{source}");
+    assert!(
+        source.contains("previous = AstraRT.hash_insert(m, \"b\", 2)"),
+        "{source}"
+    );
+    // Both helpers return AstraRT::Option with explicit presence tracking.
+    assert!(source.contains("def self.hash_get(hash, key)"), "{source}");
+    assert!(
+        source.contains("hash.key?(key) ? Option.some(hash[key]) : Option.none"),
+        "{source}"
+    );
+    assert!(
+        source.contains("previous = hash.key?(key) ? Option.some(hash[key]) : Option.none"),
+        "{source}"
+    );
+    assert!(
+        source.contains("def self.array_get(array, index)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("index >= 0 && index < array.length"),
+        "{source}"
+    );
+}
+
+#[test]
+fn str_slice_parse_int_byte_at_and_char_at_use_result_and_option_shapes() {
+    let generated = emit(
+        r#"
+pub fn main() -> i32 {
+    let s = "héllo"
+    match s.slice(1, 3) {
+        Ok(part) => println(part)
+        Err(error) => println("bad slice")
+    }
+    match s.to_int() {
+        Ok(number) => println(number)
+        Err(error) => println("bad int")
+    }
+    match s.byte_at(1) {
+        Some(byte) => println(byte)
+        None => println("no byte")
+    }
+    match s.char_at(1) {
+        Some(ch) => println(ch)
+        None => println("no char")
+    }
+    return 0
+}
+"#,
+    );
+    let source = &generated.source;
+    assert!(source.contains("AstraRT.str_slice(s, 1, 3)"), "{source}");
+    assert!(source.contains("AstraRT.parse_int(s)"), "{source}");
+    assert!(source.contains("AstraRT.str_byte_at(s, 1)"), "{source}");
+    assert!(source.contains("AstraRT.str_char_at(s, 1)"), "{source}");
+    // Byte offsets with UTF-8 boundary checks and a Result payload.
+    assert!(
+        source.contains("def self.utf8_boundary?(bytes, position)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("first < 0 || last < first || last > bytes.length"),
+        "{source}"
+    );
+    assert!(source.contains("splits a UTF-8 scalar value"), "{source}");
+    assert!(source.contains("Result.ok(bytes[first...last]"), "{source}");
+    assert!(source.contains("class SliceError < AstraError"), "{source}");
+    // Strict decimal parse with an i32 range check.
+    assert!(source.contains(r"\A[+-]?[0-9]+\z"), "{source}");
+    assert!(source.contains("Integer(text, 10)"), "{source}");
+    assert!(source.contains("invalid decimal integer"), "{source}");
+    assert!(
+        source.contains("class ParseIntError < AstraError"),
+        "{source}"
+    );
+    // byte_at/char_at return Option, not a bare value.
+    assert!(source.contains("Option.some(bytes[index])"), "{source}");
+    assert!(source.contains("Option.some(chars[index])"), "{source}");
+}
+
+#[test]
+fn signed_wrapping_arithmetic_sign_extends_and_division_truncates() {
+    let generated = emit(
+        r#"
+pub fn main() -> i32 {
+    let x: i8 = 100
+    let y: i8 = 50
+    let a = x +% y
+    let b = x -% y
+    let c = x *% y
+    let d = x /% y
+    let q = x / y
+    let r = x % y
+    println(a)
+    return 0
+}
+"#,
+    );
+    let source = &generated.source;
+    assert!(
+        source.contains("AstraRT.wrap_add_signed(x, y, 8)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("AstraRT.wrap_sub_signed(x, y, 8)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("AstraRT.wrap_mul_signed(x, y, 8)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("AstraRT.wrap_div_signed(x, y, 8)"),
+        "{source}"
+    );
+    assert!(source.contains("AstraRT.div_trunc(x, y)"), "{source}");
+    assert!(source.contains("AstraRT.rem_trunc(x, y)"), "{source}");
+    assert!(
+        source.contains("def self.sign_extend(value, bits)"),
+        "{source}"
+    );
+    assert!(
+        source.contains("value >= sign_bit ? value - (1 << bits) : value"),
+        "{source}"
+    );
+    assert!(
+        source.contains("return minimum if a == minimum && b == -1"),
+        "{source}"
+    );
+    assert!(
+        source.contains("remainder != 0 && ((a < 0) != (b < 0)) ? quotient + 1 : quotient"),
+        "{source}"
+    );
+}
+
+#[test]
+fn unsigned_wrapping_still_uses_the_plain_masked_helpers() {
+    // The pre-existing u8 contract must not regress when signed helpers are
+    // introduced.
+    let generated = emit(
+        "pub fn main() -> i32 { \
+             let x: u8 = 200; \
+             let y: u8 = 100; \
+             println(x +% y); \
+             println(x /% y); \
+             return 0 \
+         }",
+    );
+    let source = &generated.source;
+    assert!(source.contains("AstraRT.wrap_add(x, y, 8)"), "{source}");
+    assert!(source.contains("AstraRT.wrap_div(x, y, 8)"), "{source}");
+    assert!(!source.contains("wrap_add_signed(x, y, 8)"), "{source}");
+}
+
+#[test]
+fn str_len_uses_bytes_and_array_bytes_slice_avoid_the_string_helper() {
+    let generated = emit(
+        r#"
+pub fn main() -> i32 {
+    let s = "héllo"
+    println(s.len())
+    let a = [1, 2, 3]
+    let part = a.slice(0, 2)
+    let b = bytes.new(2)
+    let tail = b.slice(0, 1)
+    println(part.len())
+    return 0
+}
+"#,
+    );
+    let source = &generated.source;
+    assert!(source.contains("AstraRT.str_len(s)"), "{source}");
+    assert!(source.contains("AstraRT.array_slice(a, 0, 2)"), "{source}");
+    assert!(source.contains("AstraRT.array_slice(b, 0, 1)"), "{source}");
+    assert!(!source.contains("AstraRT.str_slice(a"), "{source}");
+    assert!(source.contains("value.to_s.bytesize"), "{source}");
+}
+
+#[test]
+fn uppercase_locals_parameters_and_keywords_are_valid_ruby() {
+    let generated = emit(
+        r#"fn Helper(Class: i32) -> i32 {
+    let Value = Class
+    return Value
+}
+pub fn main() -> i32 { return Helper(1) }"#,
+    );
+    let source = &generated.source;
+    assert!(source.contains("def helper(class_)"), "{source}");
+    assert!(source.contains("value = class_"), "{source}");
+    assert!(source.contains("return helper(1)"), "{source}");
+}
+
+#[test]
+fn generated_temporaries_do_not_collide_with_user_names() {
+    let generated = emit(
+        r#"pub fn main() -> i32 {
+    let __astra_tmp_1 = 5
+    match 1 { _ => println(__astra_tmp_1) }
+    return 0
+}"#,
+    );
+    let source = &generated.source;
+    assert!(source.contains("astra_user___astra_tmp_1 = 5"), "{source}");
+    assert!(source.contains("__astra_tmp_1 = 1"), "{source}");
+    assert!(
+        source.contains("AstraRT.puts(astra_user___astra_tmp_1)"),
+        "{source}"
+    );
+}
+
+#[test]
+fn leading_underscore_names_become_valid_ruby_constants() {
+    let generated = emit(
+        r#"struct _widget { value: i32 }
+enum _state { Idle }
+const _count: i32 = 1
+pub fn main() -> i32 { return 0 }"#,
+    );
+    let source = &generated.source;
+    assert!(source.contains("class Widget"), "{source}");
+    assert!(source.contains("module State"), "{source}");
+    assert!(source.contains("Count = 1"), "{source}");
+}
+
+#[test]
+fn inference_only_channel_and_region_uses_are_rejected() {
+    let error = rejection(
+        "pub fn main() -> i32 { let channel = Channel.create<i32>(); return 0 }",
+        Mode::System,
+    );
+    assert!(error.contains("NS8001"), "{error}");
+    assert!(error.contains("Channel"), "{error}");
+
+    let error = rejection(
+        "pub fn main() -> i32 { let region = Region.new(64); return 0 }",
+        Mode::System,
+    );
+    assert!(error.contains("NS8001"), "{error}");
+    assert!(error.contains("Region"), "{error}");
+}
+
+#[test]
+fn wildcard_arms_keep_source_order_or_are_rejected() {
+    let error = rejection(
+        r#"pub fn main() -> i32 {
+    match 1 {
+        _ => println("any")
+        1 => println("one")
+    }
+    return 0
+}"#,
+        Mode::Core,
+    );
+    assert!(error.contains("NS8021"), "{error}");
+    assert!(error.contains("unreachable arm"), "{error}");
+
+    let error = rejection(
+        r#"pub fn main() -> i32 {
+    match 1 {
+        _ => println("a")
+        _ => println("b")
+    }
+    return 0
+}"#,
+        Mode::Core,
+    );
+    assert!(error.contains("NS8021"), "{error}");
+    assert!(error.contains("duplicate wildcard"), "{error}");
+
+    // A single trailing wildcard still emits Ruby's `else`.
+    let generated = emit(
+        r#"pub fn main() -> i32 {
+    match 1 { 1 => println("one") _ => println("other") }
+    return 0
+}"#,
+    );
+    assert!(generated.source.contains("else"), "{}", generated.source);
 }

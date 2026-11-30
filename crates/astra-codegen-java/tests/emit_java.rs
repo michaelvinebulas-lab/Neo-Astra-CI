@@ -77,6 +77,35 @@ fn module(source: &str, policy: IntegerPolicy, mode: Mode) -> JavaModule {
     }
 }
 
+/// Builds a module without type checking, for backend-only rejection cases
+/// the checker itself already reports (for example out-of-range literals).
+fn module_unchecked(source: &str, policy: IntegerPolicy, _mode: Mode) -> JavaModule {
+    let ast = parse_with_options(
+        source,
+        ParseOptions {
+            edition: Edition::V0_2,
+        },
+    )
+    .unwrap_or_else(|error| panic!("parse failed for {source:?}: {error:?}"));
+    let hir = resolve_module(&ast)
+        .unwrap_or_else(|error| panic!("resolve failed for {source:?}: {error:?}"));
+    JavaModule {
+        name: hir.name.clone(),
+        ast,
+        hir,
+        annotations: Vec::new(),
+        manual_memory_scopes: Vec::new(),
+        integer_policy: policy,
+    }
+}
+
+fn error_unchecked(source: &str) -> String {
+    generate(&module_unchecked(source, IntegerPolicy::Wrapping, Mode::Core))
+        .err()
+        .map(|error| format!("{}: {}", error.code, error.message))
+        .expect("emission should fail")
+}
+
 fn emit(source: &str) -> GeneratedJava {
     emit_with_mode(source, Mode::Core)
 }
@@ -305,4 +334,425 @@ fn inline_scripts_and_channels_are_rejected() {
         Mode::Core,
     );
     assert!(script.contains("NS8021"), "{script}");
+}
+
+#[test]
+fn numeric_literals_are_width_aware_and_compile() {
+    let generated = emit(
+        "module app.nums\n\
+         pub fn main() -> i32 {\n\
+             let small = 7i8\n\
+             let medium = 4000000000u32\n\
+             let big = 9223372036854775807i64\n\
+             let huge = 18446744073709551615u64\n\
+             let float = 1.5f32\n\
+             let hex = 0xdeadbeefu32\n\
+             let binary = 0b1010u8\n\
+             println(small)\n\
+             println(medium)\n\
+             println(big)\n\
+             println(huge)\n\
+             println(float)\n\
+             println(hex)\n\
+             println(binary)\n\
+             return 0\n\
+         }",
+    );
+    let source = &generated.source;
+    assert!(source.contains("4000000000L"), "{source}");
+    assert!(source.contains("9223372036854775807L"), "{source}");
+    assert!(source.contains("0xFFFFFFFFFFFFFFFFL"), "{source}");
+    assert!(source.contains("1.5f"), "{source}");
+    assert!(source.contains("0xdeadbeefL"), "{source}");
+    assert!(!source.contains("0xdeadbeeff"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn out_of_range_numeric_literals_are_rejected() {
+    let message = error_unchecked(
+        "module app.badnum\npub fn main() -> i32 { let value = 300i8\nreturn 0 }",
+    );
+    assert!(message.contains("NS8021"), "{message}");
+    assert!(message.contains("out of range"), "{message}");
+    let message = error_unchecked(
+        "module app.badfloat\npub fn main() -> i32 { let value = 1e40f32\nreturn 0 }",
+    );
+    assert!(message.contains("NS8021"), "{message}");
+}
+
+#[test]
+fn narrow_integer_arithmetic_restores_java_types() {
+    let generated = emit(
+        "module app.narrow\n\
+         fn add8(a: i8, b: i8) -> i8 { return a + b }\n\
+         fn add16(a: i16, b: i16) -> i16 { return a + b }\n\
+         pub fn main() -> i32 {\n\
+             let x = add8(1, 2)\n\
+             let y = add16(3, 4)\n\
+             println(x)\n\
+             println(y)\n\
+             return 0\n\
+         }",
+    );
+    let source = &generated.source;
+    assert!(source.contains("((byte)"), "{source}");
+    assert!(source.contains("((short)"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn bare_return_in_unit_function_compiles() {
+    let generated = emit(
+        "module app.unit\n\
+         fn noop() -> () {\n\
+             return\n\
+         }\n\
+         pub fn main() -> i32 {\n\
+             noop()\n\
+             return 0\n\
+         }",
+    );
+    assert!(generated.source.contains("return null;"));
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn expression_helpers_capture_enclosing_locals_and_do_not_wrap_returns() {
+    let generated = emit(
+        "module app.capture\n\
+         fn effectful() -> i32 ! ParseIntError {\n\
+             let computed = {\n\
+                 let doubled = 1 + 1\n\
+                 doubled\n\
+             }\n\
+             return computed\n\
+         }\n\
+         pub fn main() -> i32 {\n\
+             let limit = 3\n\
+             let blocked = {\n\
+                 let doubled = limit + 1\n\
+                 doubled\n\
+             }\n\
+             let mapped = {\"key\": limit}\n\
+             let chosen = if limit > 0 {\n\
+                 let candidate = limit + 1\n\
+                 candidate\n\
+             } else {\n\
+                 let fallback = limit - 1\n\
+                 fallback\n\
+             }\n\
+             println(blocked)\n\
+             println(mapped.get(\"key\").unwrap())\n\
+             println(chosen)\n\
+             match effectful() {\n\
+                 Ok(value) => println(value),\n\
+                 Err(error) => println(error),\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    let source = &generated.source;
+    // Helpers take the captured `limit` (and the effectful helper's locals).
+    assert!(source.contains("private static Integer") && source.contains("Integer limit"), "{source}");
+    // No helper tail return is wrapped in `ok(...)`.
+    assert!(!source.contains("return ok((doubled))"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn unit_typed_block_expression_emits_plain_statements() {
+    let generated = emit(
+        "module app.unitblock\n\
+         pub fn main() -> i32 {\n\
+             {\n\
+                 println(\"block\")\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn builtin_methods_match_checker_signatures_and_compile() {
+    let generated = emit(
+        "module app.builtins\n\
+         fn make_result() -> Result<i32, ParseIntError> { return Ok(3) }\n\
+         pub fn main() -> i32 {\n\
+             let opt = Some(1)\n\
+             println(opt.is_some())\n\
+             println(opt.is_none())\n\
+             println(opt.unwrap_or(2))\n\
+             let res = make_result()\n\
+             println(res.is_ok())\n\
+             println(res.is_err())\n\
+             println(res.error())\n\
+             println(res.unwrap_or(4))\n\
+             let mut map = {\"a\": 1}\n\
+             println(map.insert(\"b\", 2))\n\
+             println(map.contains(\"a\"))\n\
+             println(map.get(\"a\").unwrap())\n\
+             let mut arr = [10, 20]\n\
+             println(arr.len())\n\
+             println(arr.get(0).unwrap())\n\
+             println(arr.get(5).is_none())\n\
+             match 1.checked_add(2) { Ok(v) => println(v), Err(e) => println(e) }\n\
+             match 1.checked_mul(2) { Ok(v) => println(v), Err(e) => println(e) }\n\
+             match 9.checked_div(3) { Ok(v) => println(v), Err(e) => println(e) }\n\
+             println(2.wrapping_mul(3))\n\
+             println(9.wrapping_div(2))\n\
+             let text = \"héllo\"\n\
+             println(text.len())\n\
+             println(text.char_count())\n\
+             match text.char_at(1) { Some(ch) => println(ch), None => println(\"none\") }\n\
+             match text.byte_at(1) { Some(b) => println(b), None => println(\"none\") }\n\
+             match text.slice(0, 1) { Ok(part) => println(part), Err(e) => println(\"bad\") }\n\
+             println(text.bytes().slice(0, 2))\n\
+             return 0\n\
+         }",
+    );
+    let source = &generated.source;
+    for expected in [
+        ".isSome()",
+        ".isNone()",
+        ".unwrapOr(",
+        ".isOk()",
+        ".isErr()",
+        ".errorValue()",
+        ".containsKey(",
+        "optionGet(",
+        "checkedMul(",
+        "checkedDiv(",
+        "wrappingMul(",
+        "wrappingDiv(",
+        "public static long len(String value)",
+        "AstraOption<Integer> byteAt(",
+        "AstraOption<String> charAt(",
+        "AstraResult<String, AstraSliceError> slice(",
+    ] {
+        assert!(source.contains(expected), "missing {expected}");
+    }
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn bool_and_float_matches_avoid_java_switch() {
+    let generated = emit(
+        "module app.boolmatch\n\
+         fn choose(flag: bool) -> i32 {\n\
+             return match flag {\n\
+                 true => 1,\n\
+                 false => 0,\n\
+             }\n\
+         }\n\
+         pub fn main() -> i32 { println(choose(true))\nreturn 0 }",
+    );
+    let source = &generated.source;
+    assert!(!source.contains("switch (flag)"), "{source}");
+    assert!(source.contains("AssertionError"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn float_matches_use_instanceof_chain_not_switch() {
+    let generated = emit(
+        "module app.floatmatch\n\
+         fn classify(x: f64) -> i32 {\n\
+             return match x {\n\
+                 1.5 => 1,\n\
+                 _ => 0,\n\
+             }\n\
+         }\n\
+         pub fn main() -> i32 { println(classify(1.5))\nreturn 0 }",
+    );
+    let source = &generated.source;
+    assert!(!source.contains("switch (x)"), "{source}");
+    assert!(source.contains("java.util.Objects.equals"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn payload_enum_with_one_variant_emits_valid_enum() {
+    let generated = emit(
+        "module app.onevariant\n\
+         enum Only { Item(value: i32) }\n\
+         fn get(value: Only) -> i32 {\n\
+             return match value {\n\
+                 Only.Item(v) => v,\n\
+             }\n\
+         }\n\
+         pub fn main() -> i32 { println(get(Only.Item(7)))\nreturn 0 }",
+    );
+    let source = &generated.source;
+    assert!(source.contains("Item;"), "{source}");
+    assert!(source.contains("instanceof Only.Only_Item"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn plain_enum_match_default_throws_assertion_error() {
+    let generated = emit(
+        "module app.enumthrow\n\
+         enum Color { Red, Green }\n\
+         fn label(c: Color) -> i32 {\n\
+             return match c {\n\
+                 Color.Red => 1,\n\
+                 Color.Green => 2,\n\
+             }\n\
+         }\n\
+         pub fn main() -> i32 { println(label(Color.Red))\nreturn 0 }",
+    );
+    let source = &generated.source;
+    assert!(source.contains("switch (c)"), "{source}");
+    assert!(source.contains("default -> throw new AssertionError"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn object_selector_qualifies_plain_enum_labels() {
+    let generated = emit(
+        "module app.mixed\n\
+         enum Mixed { Plain, Data(value: i32) }\n\
+         fn describe(v: Mixed) -> i32 {\n\
+             return match v {\n\
+                 Mixed.Plain => 0,\n\
+                 Mixed.Data(value) => value,\n\
+             }\n\
+         }\n\
+         pub fn main() -> i32 { println(describe(Mixed.Plain))\nreturn 0 }",
+    );
+    let source = &generated.source;
+    assert!(source.contains("Mixed.Plain"), "{source}");
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn reserved_runtime_names_are_rejected() {
+    for source in [
+        "module app.reserve1\nstruct AstraList { value: i32 }\npub fn main() -> i32 { return 0 }",
+        "module app.reserve2\nfn astra_main() -> i32 { return 0 }\npub fn main() -> i32 { return 0 }",
+        "module app.reserve3\nstruct String { value: i32 }\npub fn main() -> i32 { return 0 }",
+    ] {
+        let message = error(source, IntegerPolicy::Wrapping, Mode::Core);
+        assert!(message.contains("NS8021"), "{source}\n=> {message}");
+    }
+}
+
+#[test]
+fn main_validation_covers_parameters_and_return_type() {
+    let params = error_unchecked(
+        "module app.mainparams\npub fn main(x: i32) -> i32 { return 0 }",
+    );
+    assert!(params.contains("NS8021") && params.contains("parameters"), "{params}");
+    let result = error_unchecked("module app.mainret\npub fn main() -> str { return \"\" }");
+    assert!(result.contains("NS8021") && result.contains("i32"), "{result}");
+}
+
+#[test]
+fn exported_and_scoped_main_get_entry_point() {
+    let exported = emit(
+        "module app.exported\n\
+         export default fn main() -> i32 { return 0 }",
+    );
+    assert!(exported.source.contains("astra_main()"));
+    assert!(exported.source.contains("public static void main(String[] args)"));
+    let (ok, stderr) = javac_run(&exported);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+
+    let scoped = emit_with_mode(
+        "module app.scopedmain\n\
+         @mode(system) {\n\
+             pub fn main() -> i32 { return 0 }\n\
+         }",
+        Mode::System,
+    );
+    assert!(scoped.source.contains("astra_main()"));
+    let (ok, stderr) = javac_run(&scoped);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn tuples_larger_than_four_are_rejected() {
+    let message = error_unchecked(
+        "module app.bigtuple\npub fn main() -> i32 { let t = (1, 2, 3, 4, 5)\nreturn 0 }",
+    );
+    assert!(message.contains("NS8021"), "{message}");
+    assert!(message.contains("four elements"), "{message}");
+}
+
+#[test]
+fn generic_struct_init_uses_checker_types() {
+    let generated = emit(
+        "module app.generic\n\
+         struct Box<T> { value: T }\n\
+         pub fn main() -> i32 {\n\
+             let b = Box { value: \"hi\" }\n\
+             println(b.value)\n\
+             return 0\n\
+         }",
+    );
+    assert!(generated.source.contains("new Box<String>"), "{}", generated.source);
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
+}
+
+#[test]
+fn unsupported_export_forms_are_rejected() {
+    for source in [
+        "module app.exportlist\nfn helper() -> i32 { return 1 }\nexport { helper }\npub fn main() -> i32 { return 0 }",
+        "module app.exportall\npub fn main() -> i32 { return 0 }\nexport * from \"other\"",
+        "module app.exportvalue\nexport default 1\npub fn main() -> i32 { return 0 }",
+    ] {
+        let message = error_unchecked(source);
+        assert!(message.contains("NS8021"), "{source}\n=> {message}");
+    }
+}
+
+#[test]
+fn explicit_type_arguments_are_rejected() {
+    let message = error(
+        "module app.turbofish\n\
+         fn identity<T>(x: T) -> T { return x }\n\
+         pub fn main() -> i32 { return identity::<i32>(1) }",
+        IntegerPolicy::Wrapping,
+        Mode::Core,
+    );
+    assert!(message.contains("NS8021"), "{message}");
+    assert!(message.contains("type arguments"), "{message}");
+}
+
+#[test]
+fn unicode_identifiers_do_not_collide_and_compile() {
+    let generated = emit(
+        "module app.unicode\n\
+         pub fn main() -> i32 {\n\
+             let café = 1\n\
+             let cafe = 2\n\
+             println(café)\n\
+             println(cafe)\n\
+             return 0\n\
+         }",
+    );
+    let source = &generated.source;
+    assert!(source.contains("cafe"), "{source}");
+    assert!(source.contains("caf_"), "{source}");
+    assert_ne!(
+        source.matches("println((cafe").count(),
+        2,
+        "Unicode name must not collapse onto the ASCII name"
+    );
+    let (ok, stderr) = javac_run(&generated);
+    assert!(ok, "javac rejected generated source:\n{stderr}");
 }

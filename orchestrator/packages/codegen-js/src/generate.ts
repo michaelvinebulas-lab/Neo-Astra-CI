@@ -34,6 +34,15 @@ import {
   typeTag,
   variantOf,
 } from "./ir.js";
+import { FreshNames, IDENTIFIER, jsName } from "./names.js";
+
+export {
+  FreshNames,
+  IDENTIFIER,
+  jsName,
+  isSafeJsIdentifier,
+  encodeJsName,
+} from "./names.js";
 
 /** One JavaScript backend diagnostic. */
 export interface CodegenDiagnostic {
@@ -99,58 +108,6 @@ export class CodegenRequestError extends Error {
     this.name = "CodegenRequestError";
   }
 }
-
-const JS_RESERVED = new Set([
-  "await",
-  "break",
-  "case",
-  "catch",
-  "class",
-  "const",
-  "continue",
-  "debugger",
-  "default",
-  "delete",
-  "do",
-  "else",
-  "enum",
-  "export",
-  "extends",
-  "false",
-  "finally",
-  "for",
-  "function",
-  "if",
-  "implements",
-  "import",
-  "in",
-  "instanceof",
-  "interface",
-  "let",
-  "new",
-  "null",
-  "package",
-  "private",
-  "protected",
-  "public",
-  "return",
-  "static",
-  "super",
-  "switch",
-  "this",
-  "throw",
-  "true",
-  "try",
-  "typeof",
-  "undefined",
-  "var",
-  "void",
-  "while",
-  "with",
-  "yield",
-]);
-
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 const HELPER_ORDER = [
   "panic",
@@ -1511,6 +1468,8 @@ class JavaScriptGenerator {
   private readonly diagnostics: CodegenDiagnostic[] = [];
   private readonly reported = new Set<string>();
   private readonly scriptImports: string[] = [];
+  /** Fresh, collision-free aliases for script-block namespace imports. */
+  private readonly scriptAliases = new FreshNames();
   private readonly scriptDeclarations = new Map<string, string>();
   private readonly scriptArtifacts: CodegenArtifact[] = [];
   private tempIndex = 0;
@@ -2368,7 +2327,10 @@ class JavaScriptGenerator {
 
     const artifactPath = scriptArtifactPath(this.ir.path, block.name);
     const artifactFile = artifactPath.split("/").pop() ?? artifactPath;
-    const alias = `$script_${block.name}`;
+    // IR names are never interpolated into generated source directly. The
+    // block name is reduced to a plain identifier, then a fresh numeric
+    // suffix keeps the namespace import alias collision-free.
+    const alias = this.scriptAliases.fresh(`$script_${jsName(block.name)}`);
     this.scriptImports.push(
       `import * as ${alias} from ${JSON.stringify(`./${artifactFile}`)};`,
     );
@@ -3087,8 +3049,16 @@ class JavaScriptGenerator {
   private emitLiteral(literal: Literal, span: Span): string {
     switch (variantOf(literal)) {
       case "Integer": {
-        const raw = payloadOf(literal);
-        const value = stripIntegerSuffix(String(raw));
+        const original = String(payloadOf(literal));
+        const value = stripIntegerSuffix(original);
+        if (!INTEGER_LITERAL.test(value)) {
+          this.diagnostic(
+            "NS8002",
+            `Malformed IR integer literal '${literalPreview(original)}'.`,
+            span,
+          );
+          return "0";
+        }
         const type = this.typeAt(span);
         if (type !== undefined) {
           const tag = typeTag(type);
@@ -3102,7 +3072,17 @@ class JavaScriptGenerator {
         return value;
       }
       case "Float": {
-        const raw = stripFloatSuffix(String(payloadOf(literal)));
+        const original = String(payloadOf(literal));
+        const raw = stripFloatSuffix(original);
+        if (!FLOAT_LITERAL.test(raw)) {
+          this.diagnostic(
+            "NS8002",
+            `Malformed IR float literal '${literalPreview(original)}'.`,
+            span,
+          );
+          this.useHelper("float");
+          return "$float(0)";
+        }
         const type = this.typeAt(span);
         this.useHelper("float");
         if (type !== undefined && typeTag(type) === "F32") {
@@ -3114,6 +3094,13 @@ class JavaScriptGenerator {
         return JSON.stringify(payloadOf(literal));
       case "Bytes": {
         const bytes = payloadOf(literal) as readonly number[];
+        if (
+          !Array.isArray(bytes) ||
+          bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)
+        ) {
+          this.diagnostic("NS8002", "Malformed IR byte literal payload.", span);
+          return "new Uint8Array([])";
+        }
         return `new Uint8Array([${bytes.join(", ")}])`;
       }
       case "Character":
@@ -4772,7 +4759,10 @@ function declarationParameters(typeParameters: readonly string[]): string {
 }
 
 function scriptArtifactPath(modulePath: string, name: string): string {
-  return `${modulePath.replace(/\.ns$/i, "")}.${name}.js`;
+  // A script block name also becomes a path segment, so it must not be able
+  // to inject separators or `..` into the artifact path. The same escaping
+  // boundary used for identifiers keeps the stem safe and collision-free.
+  return `${modulePath.replace(/\.ns$/i, "")}.${jsName(name)}.js`;
 }
 
 function scriptDeclarations(
@@ -5087,11 +5077,18 @@ function stripFloatSuffix(value: string): string {
   return stripUnderscores(stripSuffix(value, FLOAT_SUFFIXES));
 }
 
-function jsName(name: string): string {
-  if (IDENTIFIER.test(name) && !JS_RESERVED.has(name)) {
-    return name;
-  }
-  return `${name}$`;
+/**
+ * Numeric payloads come from serialized IR. Only canonical numeric spellings
+ * are allowed through to generated source; anything else is a malformed IR
+ * payload and is reported instead of being concatenated into JavaScript.
+ */
+const INTEGER_LITERAL =
+  /^(?:[+-]?0[xX][0-9a-fA-F]+|[+-]?0[bB][01]+|[+-]?(?:0|[1-9][0-9]*))$/;
+const FLOAT_LITERAL =
+  /^[+-]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+)$/;
+
+function literalPreview(value: string): string {
+  return value.length <= 120 ? value : `${value.slice(0, 120)}...`;
 }
 
 function exportName(name: string): string {

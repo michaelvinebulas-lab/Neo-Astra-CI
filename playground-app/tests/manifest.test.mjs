@@ -67,3 +67,15 @@ test("14. project settings read the manifests", () => {
   assert.equal(settings.target, "js");
   assert.equal(settings.integerPolicy, "wrapping");
 });
+
+test("15. an unknown edition is reported instead of becoming 0.1", () => {
+  const files = { "core.json": '{"package":{"name":"x","edition":"9.9"}}' };
+  const validation = validate(files);
+  assert.equal(validation.ok, false);
+  const editionIssue = validation.issues.find(
+    (issue) => issue.code === "NS9002" && issue.message.includes("edition"),
+  );
+  assert.ok(editionIssue, JSON.stringify(validation.issues));
+  assert.match(editionIssue.message, /Unknown package edition '9\.9'/);
+  assert.equal(projectSettings(validation).edition, undefined);
+});

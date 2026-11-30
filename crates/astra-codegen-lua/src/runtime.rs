@@ -51,26 +51,58 @@ function Astra.unwrap(value)
     error("Astra.unwrap: called on None", 0)
 end
 
+-- An Err is a *value*, not an exception: unwrap_or must return the fallback.
 function Astra.unwrap_or(value, fallback)
     if Astra.is_some(value) or Astra.is_ok(value) then
-        return value.__astra_value
-    end
-    if Astra.is_err(value) then
         return value.__astra_value
     end
     return fallback
 end
 
--- `?` propagation: Ok/Some values unwrap; Err values raise a Lua error.
-function Astra.try(value)
-    if Astra.is_err(value) then
-        error("propagated " .. Astra.display(value.__astra_value), 0)
+-- ── Fixed-width integer helpers ──────────────────────────────────────────────
+
+local function astra_limits(bits, signed)
+    if signed then
+        return -(2 ^ (bits - 1)), (2 ^ (bits - 1)) - 1
     end
-    if Astra.is_some(value) or Astra.is_ok(value) then
-        return value.__astra_value
-    end
-    return value
+    return 0, (2 ^ bits) - 1
 end
+
+local function astra_truncate(value, bits, signed)
+    if bits >= 64 then return value end
+    local modulus = 2 ^ bits
+    local result = value % modulus
+    if signed and result >= (2 ^ (bits - 1)) then result = result - modulus end
+    return result
+end
+
+-- checked_* return tagged Astra.ok/Astra.err values; they never raise a Lua
+-- exception. Only widths up to 32 are emitted: Lua's 64-bit integer arithmetic
+-- cannot detect 64-bit overflow reliably without host cooperation.
+function Astra.checked_add(a, b, bits, signed)
+    local raw = a + b
+    local result = astra_truncate(raw, bits, signed)
+    if raw ~= result then return Astra.err("Overflow") end
+    return Astra.ok(result)
+end
+
+function Astra.checked_sub(a, b, bits, signed)
+    local raw = a - b
+    local result = astra_truncate(raw, bits, signed)
+    if raw ~= result then return Astra.err("Overflow") end
+    return Astra.ok(result)
+end
+
+function Astra.checked_mul(a, b, bits, signed)
+    local raw = a * b
+    local result = astra_truncate(raw, bits, signed)
+    if raw ~= result then return Astra.err("Overflow") end
+    return Astra.ok(result)
+end
+
+function Astra.wrap_add(a, b, bits, signed) return astra_truncate(a + b, bits, signed) end
+function Astra.wrap_sub(a, b, bits, signed) return astra_truncate(a - b, bits, signed) end
+function Astra.wrap_mul(a, b, bits, signed) return astra_truncate(a * b, bits, signed) end
 
 -- ── Ordered maps ─────────────────────────────────────────────────────────────
 
@@ -107,6 +139,8 @@ function Astra.map_of(entries)
     return result
 end
 
+-- Values are stored in a wrapper so that nil/unit values are still present
+-- keys; the wrapper's existence is the presence bit.
 function Astra.map_insert(map, key, value)
     local encoded = Astra.key(key)
     if map.__astra_values[encoded] == nil then
@@ -119,14 +153,14 @@ function Astra.map_insert(map, key, value)
             end
         end
     end
-    map.__astra_values[encoded] = value
+    map.__astra_values[encoded] = { value = value }
     return map
 end
 
 function Astra.map_get(map, key)
-    local value = map.__astra_values[Astra.key(key)]
-    if value == nil then return Astra.none() end
-    return Astra.some(value)
+    local entry = map.__astra_values[Astra.key(key)]
+    if entry == nil then return Astra.none() end
+    return Astra.some(entry.value)
 end
 
 function Astra.map_has(map, key)
@@ -145,10 +179,18 @@ function Astra.map_keys(map)
     return result
 end
 
+function Astra.map_entries(map)
+    local result = {}
+    for i = 1, #map.__astra_keys do
+        result[i] = { key = map.__astra_keys[i].key, value = map.__astra_keys[i].value }
+    end
+    return result
+end
+
 function Astra.map_remove(map, key)
     local encoded = Astra.key(key)
-    local removed = map.__astra_values[encoded]
-    if removed == nil then return Astra.none() end
+    local entry = map.__astra_values[encoded]
+    if entry == nil then return Astra.none() end
     for i = 1, #map.__astra_keys do
         if Astra.key(map.__astra_keys[i].key) == encoded then
             table.remove(map.__astra_keys, i)
@@ -156,7 +198,7 @@ function Astra.map_remove(map, key)
         end
     end
     map.__astra_values[encoded] = nil
-    return Astra.some(removed)
+    return Astra.some(entry.value)
 end
 
 -- ── Tuple / struct / enum tables ─────────────────────────────────────────────
@@ -189,6 +231,9 @@ function Astra.struct_init(shape, fields)
     for i = 1, #shape.__astra_fields do
         local field = shape.__astra_fields[i]
         result[field] = fields[field]
+        -- Tuple structs are zero-based in Astra but also mirror into Lua's
+        -- one-based positions so `#` and `Astra.display` see every field.
+        if type(field) == "number" then result[field + 1] = fields[field] end
     end
     result.__astra_struct = shape.__astra_struct
     return result
@@ -202,6 +247,18 @@ function Astra.char_count(text)
         if count ~= nil then return count end
     end
     return #text
+end
+
+function Astra.chars(text)
+    local result = {}
+    if utf8 and utf8.codes then
+        for _, codepoint in utf8.codes(text) do
+            result[#result + 1] = utf8.char(codepoint)
+        end
+        return result
+    end
+    for i = 1, #text do result[#result + 1] = text:sub(i, i) end
+    return result
 end
 
 -- Neo Astra slices use half-open, zero-based byte offsets.
@@ -221,11 +278,9 @@ end
 function Astra.char_at(text, index)
     if index < 0 or index >= Astra.char_count(text) then return Astra.none() end
     local offset = 0
-    local position = 1
     for _, codepoint in utf8.codes(text) do
         if offset == index then return Astra.some(utf8.char(codepoint)) end
         offset = offset + 1
-        position = position + 1
     end
     return Astra.none()
 end
@@ -242,12 +297,19 @@ function Astra.bytes_new(length)
     return result
 end
 
-function Astra.parse_int(text)
+-- Strict decimal parser. A width and signedness are always supplied by the
+-- emitter; when they are unavailable the emitter rejects the call instead.
+function Astra.parse_int(text, bits, signed)
+    if type(text) ~= "string" or not text:match("^[%+%-]?%d+$") then
+        return Astra.err("ParseIntError")
+    end
     local value = tonumber(text)
     if value == nil or value ~= math.floor(value) then
         return Astra.err("ParseIntError")
     end
-    return Astra.ok(math.floor(value))
+    local low, high = astra_limits(bits, signed)
+    if value < low or value > high then return Astra.err("ParseIntError") end
+    return Astra.ok(value)
 end
 
 -- ── Arrays, indexing, printing ───────────────────────────────────────────────
@@ -259,19 +321,31 @@ end
 
 function Astra.index(value, key)
     if type(key) == "number" then
+        -- Tuple structs use zero-based numeric fields; arrays use Lua's
+        -- one-based positions. The struct marker disambiguates them.
+        if type(value) == "table" and value.__astra_struct ~= nil then
+            return value[key]
+        end
         return value[math.floor(key) + 1]
     end
     if type(value) == "table" and value.__astra_map then
-        local found = Astra.map_get(value, key)
-        if Astra.is_some(found) then return Astra.unwrap(found) end
-        return nil
+        local entry = value.__astra_values[Astra.key(key)]
+        if entry == nil then
+            error("Astra.index: missing map key " .. Astra.display(key), 0)
+        end
+        return entry.value
     end
     return value[key]
 end
 
 function Astra.set_index(value, key, item)
     if type(key) == "number" then
-        value[math.floor(key) + 1] = item
+        if type(value) == "table" and value.__astra_struct ~= nil then
+            value[key] = item
+            value[key + 1] = item
+        else
+            value[math.floor(key) + 1] = item
+        end
     elseif type(value) == "table" and value.__astra_map then
         Astra.map_insert(value, key, item)
     else
@@ -334,9 +408,5 @@ end
 function Astra.assert(condition, message)
     if not condition then error(message or "assertion failed", 0) end
 end
-
-function Astra.wrap_add(a, b) return a + b end
-function Astra.wrap_sub(a, b) return a - b end
-function Astra.wrap_mul(a, b) return a * b end
 
 "#;
