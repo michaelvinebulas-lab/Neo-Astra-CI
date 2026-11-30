@@ -1364,10 +1364,7 @@ fn parse_project_args(args: &[String]) -> Result<ProjectArgs, ExitCode> {
                     eprintln!("astra-native: --mode requires a value");
                     return Err(ExitCode::FAILURE);
                 }
-                match parse_mode(&args[i + 1]) {
-                    Ok(m) => mode = Some(m),
-                    Err(code) => return Err(code),
-                }
+                mode = Some(parse_mode(&args[i + 1])?);
                 i += 2;
             }
             "--target" => {
@@ -1375,10 +1372,7 @@ fn parse_project_args(args: &[String]) -> Result<ProjectArgs, ExitCode> {
                     eprintln!("astra-native: --target requires a value");
                     return Err(ExitCode::FAILURE);
                 }
-                match parse_target(&args[i + 1]) {
-                    Ok(t) => target = t,
-                    Err(code) => return Err(code),
-                }
+                target = parse_target(&args[i + 1])?;
                 i += 2;
             }
             "--compiler" => {

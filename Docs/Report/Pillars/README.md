@@ -1,8 +1,9 @@
 # Vision pillars
 
 **Status:** `PV-01` was proven in `1.2.0`; `PV-02` through `PV-09` pass their
-conformance drivers on the current tree and are queued for `1.3.0`. Each proof
-has honest, bounded caveats listed under its pillar code in `Docs/todo.md`.
+conformance drivers and were released in `1.3.0` (public PR #13, tag `v1.3.0`).
+Each proof has honest, bounded caveats listed under its pillar code in
+`Docs/todo.md`.
 
 This folder turns the founding idea into executable proofs. Each file records:
 

@@ -385,11 +385,12 @@ here were carried into `1.3.0` with the pillar proofs, not dropped.
 
 ## 1.3.0 - vision pillars
 
-All remaining founding pillars land in this single release; they are tracked in
-`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`. `PV-02` through
-`PV-09` now pass their conformance drivers on the current tree, and `npm run
-verify` runs all eight gates. The open items listed below are real, bounded gaps
-that remain honest caveats on the broader pillar promises; they are not hidden.
+Released as `1.3.0`. All remaining founding pillars landed in this single
+release; they are tracked in `Docs/Report/Pillars/README.md`. `PV-01` was proven
+in `1.2.0`. `PV-02` through `PV-09` pass their conformance drivers, `npm run
+verify` gates all eight, and the sanitized public source merged as PR #13 with
+tag `v1.3.0`. The open items listed below are real, bounded gaps that remain
+honest caveats on the broader pillar promises; they are not hidden.
 
 ### PV-02 — modes as capabilities (proven)
 

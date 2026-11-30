@@ -1,6 +1,6 @@
 # PV-05 evidence report
 
-Generated: 2026-11-30T11:00:44.402Z
+Generated: 2026-11-30T12:51:17.363Z
 Sources: `conformance/vision/pv05-tasks.ns`, `pv05-join.ns`, `pv05-detached.ns`, `pv05-worker.ns`, and `pv05-propagate.ns`.
 Manifests: `conformance/vision/pv05/{tasks,join,detached,worker,propagate}/`.
 Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).
