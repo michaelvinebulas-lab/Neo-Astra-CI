@@ -1,6 +1,6 @@
 # PV-08 — Nova parity
 
-**Status:** Unproven
+**Status:** Proven for the fixed fixture set.
 **Pillar:** Nova runs typed `.ns` with the same diagnostics and capability rules as the compiler; it is never a second parser.
 
 ## Original promise
@@ -50,4 +50,4 @@ Reuse the `PV-01` contract program and add three deliberately broken files:
 
 ## Release code
 
-`PV-08`. Release target: TBD.
+`PV-08`. Release target: `1.3.0`.

@@ -1,6 +1,6 @@
 # PV-09 — Explainability
 
-**Status:** Strong-ish
+**Status:** Proven for the checked surface.
 **Pillar:** Regular grammar, one canonical AST, structured diagnostics, `--json`, `astra explain`, canonical formatter, LSP.
 
 ## Original promise
@@ -63,4 +63,4 @@ A test LSP client opens the same file and requests diagnostics and formatting.
 
 ## Release code
 
-`PV-09`. Release target: TBD. `1.2` covers the tooling subset only.
+`PV-09`. Release target: `1.3.0`. `1.2` covers the tooling subset only.

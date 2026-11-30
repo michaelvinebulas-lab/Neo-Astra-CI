@@ -189,7 +189,8 @@ try {
     "browser run executes the task on a Worker",
     browserRun.status === 0 &&
       normalizeOut(browserRun.stdout).includes("hello\n") &&
-      /WORKERS=[1-9]\d*/.test(browserRun.stdout),
+      /WORKERS=[1-9]\d*/.test(browserRun.stdout) &&
+        /WORKER_OUTPUT=[1-9]\d*/.test(browserRun.stdout),
     scrub(browserRun.stdout.trim()),
   );
 

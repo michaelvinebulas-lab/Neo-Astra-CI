@@ -1,0 +1,6 @@
+@requires(core)
+module app.main
+
+pub fn main() {
+    println("x")
+}

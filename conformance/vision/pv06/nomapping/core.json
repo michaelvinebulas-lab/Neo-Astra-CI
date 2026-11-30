@@ -1,0 +1,8 @@
+{
+  "package": { "name": "pv06_no_mapping" },
+  "ffi": {
+    "math_lib": {
+      "wasm": { "source": "./math-bridge.js", "type": "esm", "ownership": "borrowed", "threading": "any", "errors": "explicit" }
+    }
+  }
+}

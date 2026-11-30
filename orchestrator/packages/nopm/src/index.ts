@@ -28,9 +28,11 @@ export function isLockfileCurrent(lockfile: Lockfile, manifestSource: string): b
 /** Throws `NP0009` when the lockfile is stale for the supplied manifest. */
 export function assertLockfileCurrent(
   lockfile: Lockfile,
-  manifestSource: string,
+  manifestHash: string,
 ): Lockfile {
-  const expected = hashManifestSource(manifestSource);
+  const expected = manifestHash.startsWith("sha256:")
+    ? manifestHash
+    : hashManifestSource(manifestHash);
   if (lockfile.manifestHash !== expected) {
     throw new NopmError(
       "NP0009",

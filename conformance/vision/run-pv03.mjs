@@ -271,6 +271,21 @@ try {
     );
   }
 
+  // Adversarial: misspelled or nested policy keys must not silently default.
+  const misspelled = join(project, "misspelled");
+  cpSync(a, misspelled, { recursive: true });
+  const manifest = JSON.parse(readFileSync(join(misspelled, "build.json"), "utf8"));
+  manifest.math = { Integers: "arbitrary" };
+  manifest.strings = { Model: "native" };
+  writeFileSync(join(misspelled, "build.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  const bad = cli(["check", misspelled, "--json"], ROOT);
+  const badCodes = (parseJson(bad, "misspelled check").diagnostics ?? []).map((d) => d.code);
+  record(
+    "misspelled policy keys are rejected",
+    bad.status !== 0 && badCodes.includes("NS9012"),
+    badCodes.join(", ") || "(no diagnostics)",
+  );
+
   const allPass = checks.every((check) => check.ok);
   report = [
     "# PV-03 evidence report",

@@ -385,9 +385,11 @@ here were carried into `1.3.0` with the pillar proofs, not dropped.
 
 ## 1.3.0 - vision pillars
 
-One release per founding pillar, worked one at a time from
-`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`; `PV-02` through
-`PV-05` are proven; the rest are scheduled here.
+All remaining founding pillars land in this single release; they are tracked in
+`Docs/Report/Pillars/README.md`. `PV-01` was proven in `1.2.0`. `PV-02` through
+`PV-09` now pass their conformance drivers on the current tree, and `npm run
+verify` runs all eight gates. The open items listed below are real, bounded gaps
+that remain honest caveats on the broader pillar promises; they are not hidden.
 
 ### PV-02 — modes as capabilities (proven)
 
@@ -431,30 +433,68 @@ One release per founding pillar, worked one at a time from
 - [x] Evidence: `node conformance/vision/run-pv05.mjs`,
       `conformance/vision/pv05-report.md`, and `npm run verify` (driver wired in).
 
-### PV-06 — polymorphic FFI
+### PV-06 — polymorphic FFI (proven)
 
-- [ ] Add one foreign module with native C ABI and TS ESM bindings; verify the
-      same stdout on both targets and a missing-mapping rejection.
+- [x] One foreign declaration builds for `native` (C ABI), `js`, and `ts` (ESM
+      binding) with identical stdout; JS/TS mappings are byte-identical.
+- [x] `check` and `build` both validate the active target mapping; missing
+      mappings reject with `NS7007`, malformed bridge exports with `NS7008`,
+      and symlink/bridge escapes are refused.
+- [x] Fallible calls map errors explicitly on JS and reject natively with
+      `NS8001`.
+- [x] Evidence: `node conformance/vision/run-pv06.mjs` and
+      `conformance/vision/pv06-report.md`.
+- [ ] Ownership and string encoding at the FFI boundary are not pinned by a
+      second fixture; multi-error sets still collapse to the first declared
+      error type.
+- [ ] Inline `@script` interop remains a separate, narrower proof.
 
-### PV-07 — NoPM
+### PV-07 — NoPM (proven for the path/gateway-free scope)
 
-- [ ] Verify lockfile parity with native `nopm` fixtures and add the
-      publish/install/lock round-trip.
+- [x] Clean-cache locks are byte-identical and `install --locked` succeeds
+      twice; stale build manifests, changed path bytes, lifecycle scripts, and
+      ghost dependencies are now rejected.
+- [x] Target-scoped `path:` packages resolve; unselected targets are filtered
+      before descriptor resolution; symlinked path escapes are refused.
+- [x] Path publish/install/lock round-trip into a second project without a
+      gateway; toolchain paths are environment-independent basenames.
+- [x] Evidence: `node conformance/vision/run-pv07.mjs` and
+      `conformance/vision/pv07-report.md`.
+- [ ] Native Rust `nopm` lockfile parity is not exercised by the driver.
+- [ ] `nopm publish` to a registry is not implemented; the claim stays limited
+      to path packages. Git/npm/Cargo/PyPI/NuGet/OCI adapters are not exercised
+      end to end by this proof.
 
-### PV-08 — Nova parity
+### PV-08 — Nova parity (proven for the fixed fixture set)
 
-- [ ] Diff Nova stdout and diagnostic codes/spans/hints against the compiler for
-      the shared fixture set.
+- [x] Nova stdout matches the frozen PV-01 contract; parse/type/mode diagnostic
+      sets match the compiler on the checked fixtures.
+- [x] `astra explain` names the forcing capability tag; the unresolved-module
+      hint and Nova failure-mode JSON now agree with the compiler.
+- [x] Evidence: `node conformance/vision/run-pv08.mjs` and
+      `conformance/vision/pv08-report.md`.
+- [ ] Nova exposes no reason tree; import-cycle diagnostics, `related` labels,
+      deeply nested parser stack overflows, and manifest `defaultMode` on
+      failing programs are not covered by the fixture set. Do not state a
+      universal "Nova never produces an unknown diagnostic" claim.
 
-### PV-09 — explainability
+### PV-09 — explainability (proven for the checked surface)
 
-- [ ] Add JSON snapshots for `check`, `ast`, and `explain`; package the LSP and
-      verify parity with the CLI.
-- [ ] Run the PV-01 parity check from a real browser playground worker (the
-      1.2.0 check used the Wasm bridge plus shared codegen).
-- [ ] Close the remaining 1.2.0 open items: allocation soak, line/column and
-      click-to-cursor diagnostics, URL state, generated-code download, output
-      capping, CSP, cross-browser checks, size budget, and privacy note.
+- [x] `check --json`, `ast --json`, and `explain` snapshots are checked in; AST
+      output is deterministic across runs and native/Wasm cores.
+- [x] `explain --mode` now honors an explicit mode and reports conflicts;
+      formatting is idempotent and `canonical`/`migrate` agree.
+- [x] LSP and CLI diagnostics agree by code and message; LSP URIs are
+      standards-compliant; duplicate parse-error diagnostics are removed;
+      release-script packaging checks the actual copy and bin entry.
+- [x] Evidence: `node conformance/vision/run-pv09.mjs`,
+      `conformance/vision/pv09-report.md`, and `conformance/vision/pv09/*.json`.
+- [ ] Formatted text from LSP is sent but not compared with `astra fmt` output;
+      packaging is verified from release scripts, not a built artifact.
+- [ ] Run the PV-01 parity check from a real browser playground worker
+      (PLAY-001; 1.2.0 used the Wasm bridge plus shared codegen).
+- [ ] Public playground PR #9 is still blocked by the SonarCloud duplication
+      gate; keep it open until the public checks are green.
 
 ## 1.4.0 - more language surfaces (next objective after 1.3)
 
@@ -505,16 +545,23 @@ a set of isolated features. `high` is intentionally reserved for `1.6.0`.
 - [ ] Conformance: a hello-world that runs on every backend, plus one reject
       case per removed feature.
 
-## Deferred - no version yet
+## 1.7.0 - target matrix expansion and deferred backlog
 
+This section absorbs every task previously held under "Deferred - no version
+yet". See the roadmap entry for the release scope.
+
+- [ ] C++ as a build target and interop surface (inline `@script:cpp` already
+      emits; the full target does not).
+- [ ] Assembly (ASM) as a build target and interop surface.
+- [ ] Python as a build target and interop surface, including Python script
+      embeddings (currently parsed but not generated).
 - [ ] Fallible allocation entry points for managed and region allocation; until
       then out-of-memory panics.
 - [ ] `MutSlice<T>` behind pointer slice access (the type is named, the surface
-      is not).
+      is not), plus pointer/slice iteration. Prerequisite for 1.8.
 - [ ] Adaptive collection threshold.
 - [ ] Pin release API for library returns (the collector follow-up).
-- [ ] Script embeddings beyond C, JavaScript, and TypeScript: Python, Wasm, and
-      Java.
+- [ ] Script embeddings still outstanding after Python: Wasm and Java.
 - [ ] Cross-target triples with the pinned toolchain.
 - [ ] Thread pool as a later performance layer, after the thread-per-spawn
       model.
@@ -526,6 +573,32 @@ a set of isolated features. `high` is intentionally reserved for `1.6.0`.
       as a C duplicate-definition error).
 - [ ] Remote/hosted playground compilation (out of scope unless explicitly
       enabled).
+
+## 1.8.0 - engine features (edition 0.3)
+
+Normative contract: [`spec-v0.3.md`](spec-v0.3.md). Design and staging:
+[`Report/Engine-1.8.md`](Report/Engine-1.8.md).
+
+- [ ] Extend the edition enum and manifest validation to accept `0.3`; keep
+      `0.1` and `0.2` corpora green.
+- [ ] `impl` blocks with `self` (implement the `struct_method` hook), static
+      dispatch, visibility and import rules, and generic methods.
+- [ ] Lexical `&T` / `&mut T` references with borrow checks and explicit
+      `Ptr<T>` conversion rules.
+- [ ] Traits with bounds, coherence, and static dispatch; no HKTs,
+      specialization, or associated types in this release.
+- [ ] `init` / `drop` hooks with explicit raw-pointer ownership rules.
+- [ ] `dyn Trait` with object safety, stable vtable symbols, and per-target
+      support or explicit `NS8026` rejection.
+- [ ] `@component` metadata with stable type ids, managed/POD classification,
+      and the fixed `Serialize` / `Inspect` derive set.
+- [ ] `@repr(c)` layout contract with C/C++/Rust round-trip conformance.
+- [ ] `@system`, `Query<...>` access sets, resource accesses, `@before` /
+      `@after`, and the dynamic-query escape hatch.
+- [ ] Scheduler determinism proof across two storage strategies and parallel
+      versus sequential execution.
+- [ ] Allocate and enforce the new diagnostic codes listed in `spec-v0.3.md`
+      §6; update `error-code-ledger.md`.
 
 ## PV-01 — semantic contract proof (proven)
 

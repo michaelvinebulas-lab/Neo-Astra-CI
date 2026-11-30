@@ -1,6 +1,6 @@
 # PV-07 — NoPM
 
-**Status:** Partial
+**Status:** Proven for the path/gateway-free scope.
 **Pillar:** One lockfile across path, Git, npm, Cargo, PyPI, NuGet, and OCI; no required first-party registry.
 
 ## Original promise
@@ -63,4 +63,4 @@
 
 ## Release code
 
-`PV-07`. Release target: TBD.
+`PV-07`. Release target: `1.3.0`.

@@ -1,6 +1,8 @@
 # Vision pillars
 
-**Status:** Active proof backlog. One file per pillar, worked through one at a time.
+**Status:** `PV-01` was proven in `1.2.0`; `PV-02` through `PV-09` pass their
+conformance drivers on the current tree and are queued for `1.3.0`. Each proof
+has honest, bounded caveats listed under its pillar code in `Docs/todo.md`.
 
 This folder turns the founding idea into executable proofs. Each file records:
 
@@ -39,6 +41,21 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
   [`run-pv05.mjs`](../../../conformance/vision/run-pv05.mjs), the browser harness
   [`browser-runner.mjs`](../../../conformance/vision/pv05/browser-runner.mjs), and captured evidence
   [`pv05-report.md`](../../../conformance/vision/pv05-report.md).
+- [`PV-06` — polymorphic FFI](../../../conformance/vision/pv06-ffi.ns):
+  native/ESM bindings in [`pv06/`](../../../conformance/vision/pv06/), driver
+  [`run-pv06.mjs`](../../../conformance/vision/run-pv06.mjs), and evidence
+  [`pv06-report.md`](../../../conformance/vision/pv06-report.md).
+- [`PV-07` — NoPM](../../../conformance/vision/pv07-project/): consumer fixture
+  [`pv07-consumer/`](../../../conformance/vision/pv07-consumer/), driver
+  [`run-pv07.mjs`](../../../conformance/vision/run-pv07.mjs), and evidence
+  [`pv07-report.md`](../../../conformance/vision/pv07-report.md).
+- [`PV-08` — Nova parity](../../../conformance/vision/pv08-parse.ns): driver
+  [`run-pv08.mjs`](../../../conformance/vision/run-pv08.mjs) and evidence
+  [`pv08-report.md`](../../../conformance/vision/pv08-report.md).
+- [`PV-09` — explainability](../../../conformance/vision/pv09-tooling.ns):
+  snapshots in [`pv09/`](../../../conformance/vision/pv09/), driver
+  [`run-pv09.mjs`](../../../conformance/vision/run-pv09.mjs), and evidence
+  [`pv09-report.md`](../../../conformance/vision/pv09-report.md).
 
 ## Index
 
@@ -49,10 +66,10 @@ The codes are `PV-01` … `PV-09`. They are stable identifiers, **not** version 
 | `PV-03` | Semantic policies | Proven | `1.3.0` |
 | `PV-04` | GC + manual memory | Proven | `1.3.0` |
 | `PV-05` | Structured concurrency | Proven | `1.3.0` |
-| `PV-06` | Polymorphic FFI | Partial | `1.3.0` |
-| `PV-07` | NoPM | Partial | `1.3.0` |
-| `PV-08` | Nova parity | Unproven | `1.3.0` |
-| `PV-09` | Explainability | Strong-ish | `1.3.0` |
+| `PV-06` | Polymorphic FFI | Proven (scoped) | `1.3.0` |
+| `PV-07` | NoPM | Proven (path/gateway-free scope) | `1.3.0` |
+| `PV-08` | Nova parity | Proven (fixed fixture set) | `1.3.0` |
+| `PV-09` | Explainability | Proven (checked surface) | `1.3.0` |
 
 ## Rules
 

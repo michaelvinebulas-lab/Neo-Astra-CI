@@ -1,0 +1,39 @@
+{
+  "apiVersion": "1.0",
+  "ok": true,
+  "inference": {
+    "capabilities": [
+      "console",
+      "fetch"
+    ],
+    "diagnostics": [],
+    "module": "<project>/valid/src/main.ns",
+    "reasons": [
+      {
+        "capability": "fetch",
+        "detail": "capability tag 'fetch'",
+        "kind": "capabilityTag",
+        "mode": "web",
+        "module": "<project>/valid/src/main.ns",
+        "span": {
+          "end": 11,
+          "start": 6
+        }
+      },
+      {
+        "capability": "console",
+        "detail": "console built-in 'println'",
+        "kind": "builtin",
+        "mode": "app",
+        "module": "<project>/valid/src/main.ns",
+        "span": {
+          "end": 61,
+          "start": 49
+        }
+      }
+    ],
+    "requiredMode": "web"
+  },
+  "explanation": "Resolved mode: web (inferred)\n  - web via capability tag 'fetch' (6..11) [fetch]\n  - app via console built-in 'println' (49..61) [console]\n",
+  "diagnostics": []
+}

@@ -163,6 +163,10 @@ try {
         rejected.report.output === null,
       `codes ${codes.join(", ")}; output ${rejected.report.output}`,
     );
+    const strayArtifact =
+      existsSync(join(manual, "dist", target, "src", "main.js")) ||
+      existsSync(join(manual, "dist", target, "src", "main.ts"));
+    record(`${target} leaves no runnable artifact`, !strayArtifact, "dist cleaned on rejection");
   }
 
   record(

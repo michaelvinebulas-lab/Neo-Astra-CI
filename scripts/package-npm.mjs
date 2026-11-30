@@ -135,6 +135,11 @@ if (buildPlatform) {
     join(platformOut, "bin", `nopm${executable}`),
     0o755,
   );
+  copyFile(
+    join(sourceDir, "bin", `astra-lsp${executable}`),
+    join(platformOut, "bin", `astra-lsp${executable}`),
+    0o755,
+  );
   // Copy the entire typescript payload (tsc + declaration libraries).
   const { cpSync } = await import("node:fs");
   cpSync(join(sourceDir, "typescript"), join(platformOut, "typescript"), {
@@ -193,7 +198,7 @@ if (buildMeta) {
     "exit 1",
     "",
   ].join("\n");
-  for (const name of ["astra.exe", "nopm.exe", "nova.exe"]) {
+  for (const name of ["astra.exe", "nopm.exe", "nova.exe", "astra-lsp.exe"]) {
     const path = join(metaOut, "bin", name);
     writeFileSync(path, placeholder, "utf8");
     if (platform !== "win32") {
@@ -242,6 +247,7 @@ if (buildMeta) {
       astra: "./bin/astra.exe",
       nopm: "./bin/nopm.exe",
       nova: "./bin/nova.exe",
+      "astra-lsp": "./bin/astra-lsp.exe",
       "neo-astra": "./bin/astra.exe",
     },
     scripts: { postinstall: "node ./postinstall.mjs" },
@@ -253,6 +259,7 @@ if (buildMeta) {
       "bin/astra.exe",
       "bin/nopm.exe",
       "bin/nova.exe",
+      "bin/astra-lsp.exe",
       "postinstall.mjs",
       "README.md",
     ],

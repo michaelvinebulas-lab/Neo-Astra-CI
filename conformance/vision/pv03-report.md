@@ -1,6 +1,6 @@
 # PV-03 evidence report
 
-Generated: 2026-11-29T13:43:51.767Z
+Generated: 2026-11-30T10:20:45.297Z
 Source: `conformance/vision/pv03-policy.ns` (identical bytes in all three projects).
 Manifests: `conformance/vision/pv03/{a,b,c}/`.
 Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` when present).
@@ -29,6 +29,7 @@ Compiler: `<repo>/target/debug/astra-compiler.exe` (set as `ASTRA_COMPILER_BIN` 
 | js honors arbitrary integers | PASS | 2147483648<br>10 |
 | bad-integer rejected | PASS | NS9012 |
 | bad-string rejected | PASS | NS9012 |
+| misspelled policy keys are rejected | PASS | NS9012 |
 
 ## Snapshot
 

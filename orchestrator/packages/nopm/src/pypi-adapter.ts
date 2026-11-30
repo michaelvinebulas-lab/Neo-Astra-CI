@@ -121,17 +121,17 @@ async function latestVersion(
 
 function parseRequirement(requirement: string): { name: string; spec: string } | null {
   const withoutMarker = requirement.split(";")[0]?.trim() ?? "";
-  const match = /^([A-Za-z0-9._-]+)\s*(.*)$/.exec(withoutMarker);
-  if (match === null) {
+  const head = /^([A-Za-z0-9._-]+)(?:\s*([<>=!~]+))?/u.exec(withoutMarker);
+  if (head === null || head[1] === undefined) {
     return null;
   }
-  const name = (match[1] ?? "").replace(/_/g, "-").toLowerCase();
-  const requirementText = match[2] ?? "";
-  const exact = /(?:^|[, ])==\s*([A-Za-z0-9._+!-]+)/.exec(requirementText);
-  if (exact !== null) {
-    return { name, spec: `pypi:${name}@${exact[1]}` };
+  const rawName = head[1];
+  const name = rawName.replace(/_/g, "-").toLowerCase();
+  const pinned = /(?:^|[^=])==(?!=)\s*([A-Za-z0-9._+!-]+)/u.exec(withoutMarker);
+  if (pinned !== null && pinned[1] !== undefined) {
+    return { name, spec: `pypi:${name}@${pinned[1]}` };
   }
-  if (requirementText.trim().length === 0) {
+  if (head[2] === undefined && withoutMarker.slice(rawName.length).trim().length === 0) {
     return { name, spec: `pypi:${name}` };
   }
   return null;

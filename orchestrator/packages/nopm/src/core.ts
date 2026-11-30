@@ -66,6 +66,7 @@ export interface DependencyRequest {
   readonly alias: string;
   readonly spec: string;
   readonly id: PackageId;
+  readonly targets?: readonly string[];
 }
 
 /** The adapter-neutral package descriptor shared by every source. */
@@ -390,7 +391,8 @@ export function resolveForTargets(
   const packages = new Map<string, { descriptor: PackageDescriptor; targets: Set<string> }>();
 
   const resolvedTargets = sortedTargets.map((target) => {
-    const graph = resolveGraph(requests, descriptorList, (descriptor) =>
+    const applicable = requests.filter((request) => requestSupportsTarget(request, target));
+    const graph = resolveGraph(applicable, descriptorList, (descriptor) =>
       ensureTargetCompatibility(descriptor, target),
     );
     for (const node of graph.nodes) {
@@ -406,8 +408,8 @@ export function resolveForTargets(
   });
 
   const lockPackages = [...packages.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, entry]) => lockPackage(key, entry.descriptor, [...entry.targets].sort((a, b) => a.localeCompare(b))));
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([key, entry]) => lockPackage(key, entry.descriptor, [...entry.targets].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))));
 
   return Object.freeze({
     targets: Object.freeze(resolvedTargets),
@@ -561,6 +563,16 @@ function freezeTarget(target: TargetSpec): TargetSpec {
   });
 }
 
+function requestSupportsTarget(request: DependencyRequest, target: TargetSpec): boolean {
+  if (request.targets === undefined || request.targets.length === 0) return true;
+  const candidates = new Set(
+    [target.name, target.backend, target.triple]
+      .filter((value): value is string => value !== undefined)
+      .map((value) => value.toLowerCase()),
+  );
+  return request.targets.some((value) => candidates.has(value.toLowerCase()));
+}
+
 function ensureTargetCompatibility(descriptor: PackageDescriptor, target: TargetSpec): void {
   const declared = descriptor.targets;
   if (declared !== undefined && declared.length > 0) {
@@ -629,8 +641,8 @@ function lockPackage(
 ): LockfilePackage {
   const dependencies = Object.entries(descriptor.dependencies)
     .map(([alias, spec]) => formatPackageId(parseDependencyRequest(alias, spec).id))
-    .sort((a, b) => a.localeCompare(b));
-  const capabilities = [...new Set(descriptor.capabilities ?? [])].sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const capabilities = [...new Set(descriptor.capabilities ?? [])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   return Object.freeze({
     id,
@@ -683,7 +695,7 @@ export function createLockfile(input: LockfileInput): Lockfile {
   }
 
   const packages = [...input.resolution.packages]
-    .sort((left, right) => left.id.localeCompare(right.id))
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
     .map((entry) => {
       if (entry.source !== "path" && (entry.integrity === null || entry.integrity.length === 0)) {
         throw new NopmError(
@@ -734,7 +746,7 @@ export function createLockfile(input: LockfileInput): Lockfile {
 /** Formats a lockfile with deterministic key ordering and a trailing newline. */
 export function formatLockfile(lockfile: Lockfile): string {
   const targets: Record<string, unknown> = {};
-  for (const name of Object.keys(lockfile.targets).sort((a, b) => a.localeCompare(b))) {
+  for (const name of Object.keys(lockfile.targets).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     const target = lockfile.targets[name];
     if (target === undefined) {
       continue;
@@ -830,7 +842,7 @@ export function validateLockfile(value: unknown): Lockfile {
   }
 
   const targets: Record<string, LockfileTarget> = {};
-  for (const name of Object.keys(targetsRaw).sort((a, b) => a.localeCompare(b))) {
+  for (const name of Object.keys(targetsRaw).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     const raw = targetsRaw[name];
     if (!isRecord(raw)) {
       throw lockfileError(`Target '${name}' must be an object.`);
@@ -929,7 +941,7 @@ function validateLockPackage(value: unknown, index: number): LockfilePackage {
     throw new NopmError("NP0008", `${label} git package requires a pinned commit.`, rawId);
   }
 
-  const canonicalDependencies = [...new Set(dependencies)].sort((a, b) => a.localeCompare(b));
+  const canonicalDependencies = [...new Set(dependencies)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (
     canonicalDependencies.length !== dependencies.length ||
     canonicalDependencies.some((dependency, position) => dependency !== dependencies[position])
@@ -979,7 +991,7 @@ function sortJson(value: unknown): unknown {
   }
   if (isRecord(value)) {
     const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort((a, b) => a.localeCompare(b))) {
+    for (const key of Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       sorted[key] = sortJson(value[key]);
     }
     return sorted;

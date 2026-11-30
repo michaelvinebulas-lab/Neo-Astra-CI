@@ -4,6 +4,7 @@
 import { Worker as NodeWorker } from "node:worker_threads";
 
 let workerCount = 0;
+let workerOutputCount = 0;
 globalThis.Blob = class extends Blob {
   constructor(parts, options) {
     super(parts, options);
@@ -20,6 +21,7 @@ globalThis.Worker = class {
     this._worker = new NodeWorker(prefix + globalThis.__astraWorkerSource, { eval: true });
     this.onmessage = null;
     this._worker.on("message", (message) => {
+      if (message?.__astra === "stdout") workerOutputCount += 1;
       if (this.onmessage) this.onmessage({ data: message });
     });
   }
@@ -32,4 +34,4 @@ const { main } = await import("./src/main.js");
 main();
 const workers = globalThis.__astraWorkers || [];
 await Promise.all(workers.map((entry) => entry.done));
-process.stdout.write(`WORKERS=${workerCount}\n`);
+process.stdout.write(`WORKERS=${workerCount}\nWORKER_OUTPUT=${workerOutputCount}\n`);

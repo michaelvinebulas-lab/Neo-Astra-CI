@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -592,7 +592,7 @@ test("nopm lock records the resolved toolchain", () => {
       readFileSync(join(project, "core.lock.json"), "utf8"),
     );
     assert.equal(lockfile.toolchain?.rung, "env");
-    assert.equal(lockfile.toolchain?.path, process.execPath);
+    assert.equal(lockfile.toolchain?.path, basename(process.execPath));
   } finally {
     rmSync(project, { recursive: true, force: true });
   }

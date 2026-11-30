@@ -56,6 +56,7 @@ test("npm meta package exposes the native commands and platform packages", () =>
       astra: "./bin/astra.exe",
       nopm: "./bin/nopm.exe",
       nova: "./bin/nova.exe",
+      "astra-lsp": "./bin/astra-lsp.exe",
       "neo-astra": "./bin/astra.exe",
     });
     assert.deepEqual(manifest.optionalDependencies, {
@@ -70,6 +71,7 @@ test("npm meta package exposes the native commands and platform packages", () =>
       "bin/astra.exe",
       "bin/nopm.exe",
       "bin/nova.exe",
+      "bin/astra-lsp.exe",
     ]) {
       assert.ok(existsSync(join(meta, file)), `${file} is missing`);
     }
@@ -90,6 +92,7 @@ test(
         `bin/astra-compiler${executable}`,
         `bin/nova${executable}`,
         `bin/nopm${executable}`,
+        `bin/astra-lsp${executable}`,
         `typescript/tsc${executable}`,
         "typescript/package.json",
         "lib/cli/dist/index.js",
@@ -178,6 +181,7 @@ test(
       for (const file of [
         `astra-compiler${executable}`,
         `nova${executable}`,
+        `astra-lsp${executable}`,
       ]) {
         writeFileSync(join(bin, file), "fixture\n", "utf8");
       }

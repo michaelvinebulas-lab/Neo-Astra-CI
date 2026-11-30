@@ -87,6 +87,9 @@ function importSpecifiers(text) {
   for (const match of text.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {
     specifiers.push(match[1]);
   }
+  for (const match of text.matchAll(/\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) {
+    specifiers.push(match[1]);
+  }
   return [...new Set(specifiers)];
 }
 

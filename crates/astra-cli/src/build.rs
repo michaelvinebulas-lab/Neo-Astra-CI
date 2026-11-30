@@ -342,6 +342,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             mode,
             integer_policy,
             strings_model,
+            ffi: project.ffi_value(),
         };
         let response = FrontendCompiler.compile(&request);
         diagnostics.extend(
