@@ -1391,7 +1391,14 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
     }
 }
 
-fn cmd_check(args: &[String]) -> ExitCode {
+struct ProjectArgs {
+    file: String,
+    json: bool,
+    mode: Option<Mode>,
+    target: String,
+}
+
+fn parse_project_args(args: &[String]) -> Result<ProjectArgs, ExitCode> {
     let mut file: Option<String> = None;
     let mut json = false;
     let mut mode: Option<Mode> = None;
@@ -1406,29 +1413,29 @@ fn cmd_check(args: &[String]) -> ExitCode {
             "--mode" => {
                 if i + 1 >= args.len() {
                     eprintln!("astra-native: --mode requires a value");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
                 match parse_mode(&args[i + 1]) {
                     Ok(m) => mode = Some(m),
-                    Err(code) => return code,
+                    Err(code) => return Err(code),
                 }
                 i += 2;
             }
             "--target" => {
                 if i + 1 >= args.len() {
                     eprintln!("astra-native: --target requires a value");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
                 match parse_target(&args[i + 1]) {
                     Ok(t) => target = t,
-                    Err(code) => return code,
+                    Err(code) => return Err(code),
                 }
                 i += 2;
             }
             "--compiler" => {
                 if i + 1 >= args.len() {
                     eprintln!("astra-native: --compiler requires a value");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
                 i += 2;
             }
@@ -1436,10 +1443,27 @@ fn cmd_check(args: &[String]) -> ExitCode {
                 file = Some(other.to_owned());
                 i += 1;
             }
-            other => return fail_unknown(other),
+            other => return Err(fail_unknown(other)),
         }
     }
-    let file = file.unwrap_or_else(|| ".".to_owned());
+    Ok(ProjectArgs {
+        file: file.unwrap_or_else(|| ".".to_owned()),
+        json,
+        mode,
+        target,
+    })
+}
+
+fn cmd_check(args: &[String]) -> ExitCode {
+    let ProjectArgs {
+        file,
+        json,
+        mode,
+        target,
+    } = match parse_project_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     let path = std::path::Path::new(&file);
     if path.is_dir() {
         return cmd_check_dir(&file, json, mode, &target);
@@ -1745,55 +1769,10 @@ fn cmd_ast_dir(dir: &str, json: bool) -> ExitCode {
 }
 
 fn cmd_ast(args: &[String]) -> ExitCode {
-    let mut file: Option<String> = None;
-    let mut json = false;
-    let mut mode: Option<Mode> = None;
-    let mut target = "js".to_owned();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--json" => {
-                json = true;
-                i += 1;
-            }
-            "--mode" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --mode requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_mode(&args[i + 1]) {
-                    Ok(m) => mode = Some(m),
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--target" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --target requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_target(&args[i + 1]) {
-                    Ok(t) => target = t,
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--compiler" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --compiler requires a value");
-                    return ExitCode::FAILURE;
-                }
-                i += 2;
-            }
-            other if !other.starts_with('-') && file.is_none() => {
-                file = Some(other.to_owned());
-                i += 1;
-            }
-            other => return fail_unknown(other),
-        }
-    }
-    let _ = (&mode, &target);
-    let file = file.unwrap_or_else(|| ".".to_owned());
+    let ProjectArgs { file, json, .. } = match parse_project_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     let path = std::path::Path::new(&file);
     if path.is_dir() {
         return cmd_ast_dir(&file, json);
@@ -1924,55 +1903,15 @@ fn is_error_code(value: &str) -> bool {
 }
 
 fn cmd_explain(args: &[String]) -> ExitCode {
-    let mut file: Option<String> = None;
-    let mut json = false;
-    let mut mode: Option<Mode> = None;
-    let mut target = "js".to_owned();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--json" => {
-                json = true;
-                i += 1;
-            }
-            "--mode" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --mode requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_mode(&args[i + 1]) {
-                    Ok(m) => mode = Some(m),
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--target" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --target requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_target(&args[i + 1]) {
-                    Ok(t) => target = t,
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--compiler" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --compiler requires a value");
-                    return ExitCode::FAILURE;
-                }
-                i += 2;
-            }
-            other if !other.starts_with('-') && file.is_none() => {
-                file = Some(other.to_owned());
-                i += 1;
-            }
-            other => return fail_unknown(other),
-        }
-    }
-    let _ = (&mode, &target);
-    let file = file.unwrap_or_else(|| ".".to_owned());
+    let ProjectArgs {
+        file,
+        json,
+        mode,
+        target,
+    } = match parse_project_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     if is_error_code(&file) {
         eprintln!(
             "error: explanations are not bundled in this build; see spec-v0.1.md §14 or spec-v0.2.md §6"
