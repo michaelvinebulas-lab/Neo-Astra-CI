@@ -14,9 +14,9 @@ import {
   type PackageId,
 } from "./index.js";
 import type { AdapterResolution } from "./npm-adapter.js";
+import { fetchJsonObject as fetchJson } from "./http.js";
 
 const PYPI = "https://pypi.org";
-const USER_AGENT = "neo-astra-nopm/0.1.0";
 
 export interface PyPiAdapterOptions {
   readonly fetchImpl?: typeof fetch;
@@ -135,38 +135,6 @@ function parseRequirement(requirement: string): { name: string; spec: string } |
     return { name, spec: `pypi:${name}` };
   }
   return null;
-}
-
-async function fetchJson(
-  fetchImpl: typeof fetch,
-  url: string,
-  action: string,
-): Promise<Record<string, unknown>> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-    });
-  } catch (error) {
-    throw new NopmError("NP0011", `Unable to ${action}: ${error instanceof Error ? error.message : String(error)}`, url, {
-      cause: error,
-    });
-  }
-  if (!response.ok) {
-    throw new NopmError("NP0011", `Unable to ${action}: HTTP ${response.status}.`, url);
-  }
-  let value: unknown;
-  try {
-    value = await response.json();
-  } catch (error) {
-    throw new NopmError("NP0011", `Unable to parse JSON while trying to ${action}.`, url, {
-      cause: error,
-    });
-  }
-  if (!isRecord(value)) {
-    throw new NopmError("NP0011", `Unexpected JSON while trying to ${action}.`, url);
-  }
-  return value;
 }
 
 function stringField(value: Record<string, unknown>, key: string): string | null {
