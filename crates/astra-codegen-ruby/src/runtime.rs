@@ -119,7 +119,17 @@ module AstraRT
   end
 
   def self.bytes_new(length)
-    Array.new(length, 0)
+    Array.new([length, 0].max, 0)
+  end
+
+  def self.unwrap_or(value, fallback)
+    if value.is_a?(AstraRT::Option)
+      value.some? ? value.value : fallback
+    elsif value.is_a?(AstraRT::Result)
+      value.ok? ? value.value : fallback
+    else
+      fallback
+    end
   end
 
   # --- Integer helpers -----------------------------------------------------

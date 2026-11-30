@@ -84,6 +84,43 @@ pub mod astra_rt {
         }
     }
 
+    impl<T: AstraDisplay> AstraDisplay for [T] {
+        fn astra_display(&self) -> String {
+            let parts: Vec<String> = self.iter().map(AstraDisplay::astra_display).collect();
+            format!("[{}]", parts.join(", "))
+        }
+    }
+
+    impl<T: AstraDisplay, const N: usize> AstraDisplay for [T; N] {
+        fn astra_display(&self) -> String {
+            self.as_slice().astra_display()
+        }
+    }
+
+    macro_rules! display_tuple {
+        ($($name:ident),+) => {
+            impl<$($name: AstraDisplay),+> AstraDisplay for ($($name,)+) {
+                #[allow(non_snake_case)]
+                fn astra_display(&self) -> String {
+                    let ($($name,)+) = self;
+                    let parts: Vec<String> = vec![$($name.astra_display()),+];
+                    format!("({})", parts.join(", "))
+                }
+            }
+        };
+    }
+    display_tuple!(A);
+    display_tuple!(A, B);
+    display_tuple!(A, B, C);
+    display_tuple!(A, B, C, D);
+
+    macro_rules! display_error {
+        ($($ty:ty),*) => { $(impl AstraDisplay for $ty {
+            fn astra_display(&self) -> String { stringify!($ty).to_owned() }
+        })* };
+    }
+    display_error!(ParseIntError, OverflowError, SliceError, ChannelError, TaskError);
+
     /// Insertion-ordered map. Neo Astra maps are specified as ordered; Rust's
     /// `HashMap` is not, so the generated code uses a small vector-backed map.
     #[derive(Debug, Clone, PartialEq, Eq)]

@@ -5965,6 +5965,53 @@ fn block_has_calls(block: &ast::Block) -> bool {
 
 /// A valid C identifier: `[A-Za-z_][A-Za-z0-9_]*`.
 fn is_valid_c_identifier(symbol: &str) -> bool {
+    if symbol == "main"
+        || symbol.starts_with("astra_")
+        || symbol.starts_with("NS_")
+        || matches!(
+            symbol,
+            "auto"
+                | "break"
+                | "case"
+                | "char"
+                | "const"
+                | "continue"
+                | "default"
+                | "do"
+                | "double"
+                | "else"
+                | "enum"
+                | "extern"
+                | "float"
+                | "for"
+                | "goto"
+                | "if"
+                | "inline"
+                | "int"
+                | "long"
+                | "register"
+                | "restrict"
+                | "return"
+                | "short"
+                | "signed"
+                | "size_t"
+                | "static"
+                | "struct"
+                | "switch"
+                | "typedef"
+                | "union"
+                | "unsigned"
+                | "void"
+                | "volatile"
+                | "while"
+                | "bool"
+                | "true"
+                | "false"
+                | "NULL"
+        )
+    {
+        return false;
+    }
     let mut characters = symbol.chars();
     match characters.next() {
         Some(first) if first == '_' || first.is_ascii_alphabetic() => {}

@@ -158,8 +158,12 @@ fn sanitize(name: &str) -> String {
     for ch in name.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
             out.push(ch);
-        } else {
+        } else if ch.is_ascii() {
             out.push('_');
+        } else {
+            // Injective encoding: distinct Unicode identifiers must not
+            // collapse to the same Go identifier.
+            out.push_str(&format!("_u{:x}_", ch as u32));
         }
     }
     if out.is_empty() || out.as_bytes()[0].is_ascii_digit() {
@@ -220,6 +224,8 @@ fn char_literal(ch: char) -> String {
         '\n' => "'\\n'".to_owned(),
         '\r' => "'\\r'".to_owned(),
         '\t' => "'\\t'".to_owned(),
+        c if (c as u32) < 0x20 || c == '\u{7f}' => format!("'\\x{:02x}'", c as u32),
+        c if (c as u32) > 0xffff => format!("'\\U{:08x}'", c as u32),
         other => format!("'{other}'"),
     }
 }
@@ -235,7 +241,7 @@ fn primitive_type(name: &str) -> Option<&'static str> {
         "u16" => "uint16",
         "u32" => "uint32",
         "u64" => "uint64",
-        "usize" => "int",
+        "usize" => "uint",
         "isize" => "int",
         "f32" => "float32",
         "f64" => "float64",
@@ -313,6 +319,7 @@ struct Emitter<'a> {
     enum_names: BTreeSet<String>,
     foreign_modules: BTreeSet<String>,
     foreign_functions: BTreeSet<String>,
+    function_names: BTreeSet<String>,
     /// Sorted cgo declarations; a `BTreeSet` keeps emission deterministic.
     cgo_declarations: BTreeSet<String>,
     rejects: Vec<BackendError>,
@@ -334,6 +341,7 @@ impl<'a> Emitter<'a> {
         let mut enum_names = BTreeSet::new();
         let mut foreign_modules = BTreeSet::new();
         let mut foreign_functions = BTreeSet::new();
+        let mut function_names = BTreeSet::new();
         for item in &module.ast.items {
             match &item.kind {
                 ItemKind::Struct(decl) => {
@@ -345,6 +353,9 @@ impl<'a> Emitter<'a> {
                 }
                 ItemKind::TypeAlias(decl) => {
                     type_names.insert(decl.name.clone());
+                }
+                ItemKind::Function(decl) => {
+                    function_names.insert(decl.name.clone());
                 }
                 ItemKind::ForeignModule(decl) => {
                     foreign_modules.insert(decl.name.clone());
@@ -362,6 +373,7 @@ impl<'a> Emitter<'a> {
             enum_names,
             foreign_modules,
             foreign_functions,
+            function_names,
             cgo_declarations: BTreeSet::new(),
             rejects: Vec::new(),
             main_return: None,
@@ -613,6 +625,14 @@ impl<'a> Emitter<'a> {
     }
 
     fn match_expr(&mut self, value: &Expr, arms: &[MatchArm], whole: &Expr) -> String {
+        if arms.iter().any(|arm| {
+            !matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Literal(_))
+        }) {
+            return self.reject(
+                "NS8021",
+                "pattern matching beyond literals and wildcards is not supported by the Go backend first slice",
+            );
+        }
         let return_type = self
             .type_of(whole)
             .map(|ty| self.semantic_type(&ty))
@@ -937,9 +957,9 @@ impl<'a> Emitter<'a> {
                 let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
                 return format!("{}({})", exported(name), args.join(", "));
             }
-            if self.is_foreign_module(callee).is_some() || self.foreign_functions.contains(name) {
+            if self.function_names.contains(name) {
                 let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
-                return format!("C.{}({})", exported(name), args.join(", "));
+                return format!("{}({})", exported(name), args.join(", "));
             }
             let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
             return format!("{}({})", local(name), args.join(", "));
@@ -963,7 +983,15 @@ impl<'a> Emitter<'a> {
         if let ExprKind::Member { target, member } = &callee.kind {
             if let Some(module) = self.is_foreign_module(target) {
                 let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
-                let _ = module;
+                if module == "io" {
+                    return match member.as_str() {
+                        "read_line" => "astraReadLine()".to_owned(),
+                        _ => self.reject(
+                            "NS8021",
+                            format!("io.{member} is not supported by the Go backend first slice"),
+                        ),
+                    };
+                }
                 return format!("C.{}({})", exported(member), args.join(", "));
             }
             if let ExprKind::Identifier(name) = &target.kind {
@@ -1279,6 +1307,20 @@ impl<'a> Emitter<'a> {
             ItemKind::Export(_) => String::new(),
             ItemKind::Function(function) => {
                 let name = if function.name == "main" {
+                    if !function.parameters.is_empty()
+                        || function.return_type.as_ref().is_some_and(|ty| {
+                            !matches!(
+                                &ty.kind,
+                                astra_core::ast::TypeKind::Path(path)
+                                    if path.segments.last().map(String::as_str) == Some("i32")
+                            )
+                        })
+                    {
+                        self.reject(
+                            "NS8001",
+                            "main must take no parameters and return i32 or unit",
+                        );
+                    }
                     let main_return =
                         self.function_return(&function.return_type, &function.error_set);
                     self.main_return = Some(main_return);
@@ -1424,9 +1466,15 @@ impl<'a> Emitter<'a> {
             return Err(error.clone());
         }
         let header = format!("package main\n\n{}", self.cgo_preamble());
+        let safe_name: String = self
+            .module
+            .name
+            .chars()
+            .map(|c| if c.is_control() { '_' } else { c })
+            .collect();
         let source = format!(
-            "// Generated by astra-codegen-go. Do not edit.\n// module: {}\n\n{}{}{}\n{}",
-            self.module.name, header, IMPORTS, PRELUDE, body
+            "// Generated by astra-codegen-go. Do not edit.\n// module: {safe_name}\n\n{}{}{}\n{}",
+            header, IMPORTS, PRELUDE, body
         );
         let manifest = format!(
             "// Generated by astra-codegen-go. Do not edit.\nmodule {}\n\ngo 1.21\n",

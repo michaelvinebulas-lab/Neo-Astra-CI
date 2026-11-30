@@ -8,8 +8,11 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
 ## Go — `LS-GO-*`
 
 - Crate `crates/astra-codegen-go` emits Go source plus `go.mod`.
-- Type map: fixed-width ints, `string`, `[]byte`, `[]T`, ordered map wrapper,
-  tuple structs, `Option`/`Result`, error effects → `(T, error)`.
+- Type map: see the [consolidated type maps](LanguageSurfaces-1.4-TypeMaps.md).
+  Fixed-width ints, `string`, `[]byte`, `[]T`, maps, tuple structs, and
+  `Option`/`Result` wrappers are emitted. Error-effect calls are rejected until
+  multi-value `(T, error)` handling is implemented; non-literal patterns are
+  also rejected with `NS8021`.
 - Foreign modules emit cgo-style declarations; `io` host helpers map to stdin.
 - 10 structural tests pass (emission, rejects, determinism, tempdir materialization).
 - **Manual gate:** the `go` toolchain is not installed on this host, so emitted
@@ -30,7 +33,8 @@ AST/HIR/annotation boundary and rejects unsupported constructs with stable
 
 - Crate `crates/astra-codegen-ruby` emits Ruby source with `AstraRT` wrappers,
   struct classes, enum modules, `case`/`when` match, ordered hashes, and
-  `require`-based foreign modules.
+  foreign modules (a raising stub was rejected instead of silently changing
+  behaviour). See the [consolidated type maps](LanguageSurfaces-1.4-TypeMaps.md).
 - 24 structural tests pass. Ruby is not installed on this host, so no Ruby
   execution is claimed. `gem:` adapter and Fiber/Thread lowering are follow-up
   work.

@@ -27,7 +27,7 @@ use crate::runtime::RUNTIME_HEADER;
 use crate::ty::{Annotations, Reject, TyCtxt, TypeEnv, path_to_type, sanitize, to_type};
 use crate::{BackendError, CModule, GeneratedC, IntegerPolicy};
 
-const C_KEYWORDS: &[&str] = &[
+pub(crate) const C_KEYWORDS: &[&str] = &[
     "auto",
     "break",
     "case",
@@ -82,11 +82,7 @@ fn is_c_keyword(name: &str) -> bool {
 }
 
 fn field_c(name: &str) -> String {
-    if is_c_keyword(name) {
-        format!("f_{name}")
-    } else {
-        name.to_string()
-    }
+    crate::ty::c_field(name)
 }
 
 /// A backend rejection surfaced from the emitter.
@@ -2635,6 +2631,14 @@ impl<'a> Emitter<'a> {
                     prev_hex = false;
                 }
                 0x20..=0x7e => {
+                    // A C hex escape consumes all following hex digits. Split
+                    // the literal exactly where an ASCII hex digit follows a
+                    // `\xHH` escape so the byte sequence is preserved.
+                    if prev_hex
+                        && matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')
+                    {
+                        bytes.push_str("\"\" ");
+                    }
                     bytes.push(b as char);
                     prev_hex = false;
                 }
@@ -2645,15 +2649,8 @@ impl<'a> Emitter<'a> {
             }
         }
         bytes.push('"');
-        // A hex escape can be absorbed by a following identifier character, so
-        // insert an empty string split when needed.
-        let lit = if prev_hex {
-            format!("\"\" {bytes}")
-        } else {
-            bytes
-        };
         let len = value.len();
-        format!("(NS_Str){{ .data = {lit}, .len = {len} }}")
+        format!("(NS_Str){{ .data = {bytes}, .len = {len} }}")
     }
 
     fn identifier_c(&mut self, name: &str, _e: &Expr) -> String {
@@ -5286,6 +5283,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn panic_c(&mut self, message: &Expr) -> String {
+        if !matches!(&message.kind, ExprKind::Literal(Literal::String(_))) {
+            self.tcx.rejects.push(reject(
+                "NS8021",
+                "panic requires a string literal in the C backend first slice",
+            ));
+            return "((void*)0)".into();
+        }
         let msg = self.expr(message);
         let payload = panic_payload(&msg);
         let _ = writeln!(self.out, "    astra_panic({payload});");
@@ -5293,6 +5297,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn abort_c(&mut self, message: &Expr) -> String {
+        if !matches!(&message.kind, ExprKind::Literal(Literal::String(_))) {
+            self.tcx.rejects.push(reject(
+                "NS8021",
+                "abort requires a string literal in the C backend first slice",
+            ));
+            return "((void*)0)".into();
+        }
         let msg = self.expr(message);
         let payload = panic_payload(&msg);
         let _ = writeln!(self.out, "    astra_abort({payload});");

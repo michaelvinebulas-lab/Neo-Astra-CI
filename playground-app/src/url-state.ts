@@ -59,10 +59,34 @@ export function decodeSharedState(fragment: string): SharedState | undefined {
     if (typeof overrides !== "object" || overrides === null || Array.isArray(overrides)) {
       return undefined;
     }
+    const overrideRecord = overrides as Record<string, unknown>;
+    const edition = overrideRecord["edition"];
+    const target = overrideRecord["target"];
+    const mode = overrideRecord["mode"];
+    const integerPolicy = overrideRecord["integerPolicy"];
+    const editions = new Set(["0.1", "0.2", "auto"]);
+    const modes = new Set(["core", "app", "web", "system", "auto"]);
+    const policies = new Set(["wrapping", "safe-checked", "arbitrary", "auto"]);
+    if (
+      typeof edition !== "string" ||
+      !editions.has(edition) ||
+      typeof target !== "string" ||
+      typeof mode !== "string" ||
+      !modes.has(mode) ||
+      typeof integerPolicy !== "string" ||
+      !policies.has(integerPolicy)
+    ) {
+      return undefined;
+    }
     const active = record["active"];
     return {
       files,
-      overrides: overrides as UiOverrides,
+      overrides: {
+        edition: edition as UiOverrides["edition"],
+        target,
+        mode: mode as UiOverrides["mode"],
+        integerPolicy: integerPolicy as UiOverrides["integerPolicy"],
+      },
       ...(typeof active === "string" ? { active } : {}),
     };
   } catch {

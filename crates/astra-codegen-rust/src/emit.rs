@@ -66,13 +66,16 @@ fn is_rust_keyword(name: &str) -> bool {
             | "yield"
             | "try"
             | "union"
+            | "gen"
     )
 }
 
 fn ident(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 1);
     for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
+        // Rust accepts Unicode XID identifiers; preserve them so distinct
+        // source names cannot collapse into the same Rust binding.
+        if ch.is_alphanumeric() || ch == '_' {
             out.push(ch);
         } else {
             out.push('_');
@@ -80,6 +83,9 @@ fn ident(name: &str) -> String {
     }
     if out.is_empty() {
         out.push('_');
+    }
+    if out.as_bytes()[0].is_ascii_digit() {
+        out.insert(0, '_');
     }
     if is_rust_keyword(&out) {
         out.push('_');
@@ -379,7 +385,14 @@ impl<'a> Emitter<'a> {
     fn literal(&self, literal: &Literal) -> String {
         match literal {
             Literal::Integer(text) => text.clone(),
-            Literal::Float(text) => text.clone(),
+            Literal::Float(text) => {
+                let parsed = text.parse::<f64>().unwrap_or(f64::INFINITY);
+                if parsed.is_infinite() {
+                    "f64::INFINITY".to_owned()
+                } else {
+                    text.clone()
+                }
+            }
             Literal::String(text) => format!("String::from({})", string_literal(text)),
             Literal::Bytes(bytes) => format!(
                 "vec![{}]",
@@ -515,11 +528,7 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Propagate(inner) => {
                 let inner = self.expression(inner);
-                if self.in_result_fn {
-                    format!("Ok(({inner})?)")
-                } else {
-                    format!("({inner})?")
-                }
+                format!("({inner})?")
             }
             ExprKind::Array(elements) => format!(
                 "vec![{}]",
@@ -807,6 +816,11 @@ impl<'a> Emitter<'a> {
             StmtKind::Return { value } => match value {
                 Some(value) => {
                     let value = self.expression(value);
+                    let value = if self.in_result_fn {
+                        format!("Ok({value})")
+                    } else {
+                        value
+                    };
                     format!("{prefix}return {value};\n")
                 }
                 None => format!("{prefix}return;\n"),
@@ -866,10 +880,14 @@ impl<'a> Emitter<'a> {
                     );
                     return String::new();
                 }
-                let mut out = String::new();
+                // A scope creates a child environment in the interpreter; emit
+                // a Rust block so shadowed bindings do not leak to the parent.
+                let mut out = format!("{prefix}{{\n");
                 for statement in &scoped.statements {
-                    out.push_str(&self.statement(statement, indent, false));
+                    out.push_str(&self.statement(statement, indent + 1, false));
                 }
+                out.push_str(&pad(indent));
+                out.push_str("}\n");
                 out
             }
         }
@@ -912,9 +930,30 @@ impl<'a> Emitter<'a> {
             ItemKind::Export(_) => String::new(),
             ItemKind::Function(function) => {
                 let name = if function.name == "main" {
+                    if !function.parameters.is_empty()
+                        || function
+                            .return_type
+                            .as_ref()
+                            .is_some_and(|ty| !matches!(&ty.kind, TypeKind::Unit))
+                            && function.return_type.as_ref().is_some_and(|ty| {
+                                !matches!(&ty.kind, TypeKind::Path(path)
+                                    if path.segments.last().map(String::as_str) == Some("i32"))
+                            })
+                    {
+                        self.reject(
+                            "NS8001",
+                            "main must take no parameters and return i32 or unit",
+                        );
+                    }
                     let return_type = self.function_return(&function.return_type, &function.error_set);
                     self.main_return = Some(return_type);
                     "astra_main".to_owned()
+                } else if function.name == "astra_main" {
+                    self.reject(
+                        "NS8001",
+                        "astra_main is reserved by the Rust backend",
+                    );
+                    ident(&function.name)
                 } else {
                     ident(&function.name)
                 };
@@ -1055,6 +1094,38 @@ impl<'a> Emitter<'a> {
                         wrappers.join("\n")
                     );
                 }
+                for function in &declaration.functions {
+                    if !function.error_set.is_empty() {
+                        self.reject(
+                            "NS8001",
+                            format!(
+                                "foreign function {}.{} declares an error effect, which is not FFI-safe",
+                                declaration.name, function.name
+                            ),
+                        );
+                    }
+                    let mut types = Vec::new();
+                    for parameter in &function.parameters {
+                        types.push(self.rust_type(&parameter.ty));
+                    }
+                    if let Some(ty) = &function.return_type {
+                        types.push(self.rust_type(ty));
+                    }
+                    if types.iter().any(|ty| {
+                        ty.contains("String")
+                            || ty.contains("Vec<")
+                            || ty.contains("OrderedMap")
+                            || ty.contains("Result<")
+                    }) {
+                        self.reject(
+                            "NS8001",
+                            format!(
+                                "foreign function {}.{} uses a non-FFI-safe type",
+                                declaration.name, function.name
+                            ),
+                        );
+                    }
+                }
                 let module = ident(&declaration.name);
                 let functions: Vec<String> = declaration
                     .functions
@@ -1113,6 +1184,8 @@ impl<'a> Emitter<'a> {
                     "fn main() {\n    let code: i32 = astra_main() as i32;\n    std::process::exit(code);\n}\n",
                 );
             }
+        } else {
+            body.push_str("fn main() {}\n");
         }
         if let Some(error) = self.rejects.first() {
             return Err(error.clone());

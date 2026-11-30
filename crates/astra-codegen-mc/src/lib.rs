@@ -137,14 +137,23 @@ pub fn verify(module: &ModuleIr) -> Result<(), BackendError> {
                 Inst::Ret(_) => {}
             }
         }
-        if !function
+        let terminators = function
             .instructions
-            .last()
-            .is_some_and(|inst| matches!(inst, Inst::Ret(_)))
+            .iter()
+            .filter(|inst| matches!(inst, Inst::Ret(_)))
+            .count();
+        if terminators != 1
+            || !function
+                .instructions
+                .last()
+                .is_some_and(|inst| matches!(inst, Inst::Ret(_)))
         {
             return Err(BackendError::new(
                 "NS8100",
-                format!("{}: function has no terminating return", function.name),
+                format!(
+                    "{}: function must have exactly one terminating return",
+                    function.name
+                ),
             ));
         }
     }
@@ -154,9 +163,19 @@ pub fn verify(module: &ModuleIr) -> Result<(), BackendError> {
 fn eval_constant(expr: &Expr, env: &[(String, i64)]) -> Option<i64> {
     match &expr.kind {
         ExprKind::Literal(Literal::Integer(text)) => {
-            let cleaned = text.replace('_', "");
+            let mut cleaned = text.replace('_', "");
+            for suffix in [
+                "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize",
+            ] {
+                if cleaned.ends_with(suffix) {
+                    cleaned.truncate(cleaned.len() - suffix.len());
+                    break;
+                }
+            }
             if let Some(hex) = cleaned.strip_prefix("0x").or_else(|| cleaned.strip_prefix("0X")) {
                 i64::from_str_radix(hex, 16).ok()
+            } else if let Some(binary) = cleaned.strip_prefix("0b").or_else(|| cleaned.strip_prefix("0B")) {
+                i64::from_str_radix(binary, 2).ok()
             } else {
                 cleaned.parse().ok()
             }
@@ -165,7 +184,7 @@ fn eval_constant(expr: &Expr, env: &[(String, i64)]) -> Option<i64> {
         ExprKind::Unary { operator, operand } => {
             let value = eval_constant(operand, env)?;
             match operator {
-                UnaryOp::Negate => Some(-value),
+                UnaryOp::Negate => value.checked_neg(),
                 UnaryOp::Not => Some((value == 0) as i64),
             }
         }
@@ -177,23 +196,15 @@ fn eval_constant(expr: &Expr, env: &[(String, i64)]) -> Option<i64> {
             let lhs = eval_constant(left, env)?;
             let rhs = eval_constant(right, env)?;
             match operator {
-                BinaryOp::Add | BinaryOp::AddWrap => lhs.checked_add(rhs),
-                BinaryOp::Subtract | BinaryOp::SubtractWrap => lhs.checked_sub(rhs),
-                BinaryOp::Multiply | BinaryOp::MultiplyWrap => lhs.checked_mul(rhs),
-                BinaryOp::Divide | BinaryOp::DivideWrap => {
-                    if rhs == 0 {
-                        None
-                    } else {
-                        Some(lhs / rhs)
-                    }
-                }
-                BinaryOp::Remainder => {
-                    if rhs == 0 {
-                        None
-                    } else {
-                        Some(lhs % rhs)
-                    }
-                }
+                BinaryOp::Add => lhs.checked_add(rhs),
+                BinaryOp::Subtract => lhs.checked_sub(rhs),
+                BinaryOp::Multiply => lhs.checked_mul(rhs),
+                BinaryOp::AddWrap
+                | BinaryOp::SubtractWrap
+                | BinaryOp::MultiplyWrap
+                | BinaryOp::DivideWrap => None,
+                BinaryOp::Divide => lhs.checked_div(rhs),
+                BinaryOp::Remainder => lhs.checked_rem(rhs),
                 BinaryOp::Equal => Some((lhs == rhs) as i64),
                 BinaryOp::NotEqual => Some((lhs != rhs) as i64),
                 BinaryOp::Less => Some((lhs < rhs) as i64),
@@ -205,8 +216,14 @@ fn eval_constant(expr: &Expr, env: &[(String, i64)]) -> Option<i64> {
                 BinaryOp::BitAnd => Some(lhs & rhs),
                 BinaryOp::BitOr => Some(lhs | rhs),
                 BinaryOp::BitXor => Some(lhs ^ rhs),
-                BinaryOp::Shl => Some(lhs.checked_shl(rhs as u32)?),
-                BinaryOp::Shr => Some(lhs.checked_shr(rhs as u32)?),
+                BinaryOp::Shl => {
+                    let amount = u32::try_from(rhs).ok()?;
+                    if amount >= 64 { None } else { lhs.checked_shl(amount) }
+                }
+                BinaryOp::Shr => {
+                    let amount = u32::try_from(rhs).ok()?;
+                    if amount >= 64 { None } else { lhs.checked_shr(amount) }
+                }
             }
         }
         _ => None,
@@ -226,6 +243,23 @@ pub fn lower(module: &astra_core::ast::Module) -> Result<ModuleIr, BackendError>
             }
             continue;
         };
+        if function
+            .return_type
+            .as_ref()
+            .and_then(|ty| match &ty.kind {
+                astra_core::ast::TypeKind::Path(path) => path.segments.last().map(String::as_str),
+                _ => None,
+            })
+            != Some("i32")
+        {
+            return Err(BackendError::new(
+                "NS8001",
+                format!(
+                    "{}: the machine-code first slice only supports i32 return types",
+                    function.name
+                ),
+            ));
+        }
         let mut env: Vec<(String, i64)> = Vec::new();
         let mut instructions = Vec::new();
         let next = 0usize;
@@ -288,6 +322,12 @@ pub fn lower(module: &astra_core::ast::Module) -> Result<ModuleIr, BackendError>
             instructions,
         });
     }
+    if functions.is_empty() {
+        return Err(BackendError::new(
+            "NS8001",
+            "the machine-code target requires at least one function",
+        ));
+    }
     let module = ModuleIr {
         name: module.name.join("."),
         functions,
@@ -298,13 +338,19 @@ pub fn lower(module: &astra_core::ast::Module) -> Result<ModuleIr, BackendError>
 
 /// Emits a deterministic textual listing for review and golden tests.
 pub fn emit_text(module: &ModuleIr, target: Target) -> String {
+    let safe_name = |value: &str| -> String {
+        value
+            .chars()
+            .map(|c| if c.is_control() { '_' } else { c })
+            .collect()
+    };
     let mut out = format!(
         "; astra-codegen-mc | target {} | {}\n",
         target.triple(),
-        module.name
+        safe_name(&module.name)
     );
     for function in &module.functions {
-        out.push_str(&format!("\n{}:\n", function.name));
+        out.push_str(&format!("\n{}:\n", safe_name(&function.name)));
         for inst in &function.instructions {
             match inst {
                 Inst::Const { dst, value } => {

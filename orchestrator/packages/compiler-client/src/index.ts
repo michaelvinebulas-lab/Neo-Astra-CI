@@ -1084,12 +1084,14 @@ CompilerClient.prototype.checkProject = function (
     },
   });
 
+  const timeoutMs = (this as unknown as { timeoutMs?: number }).timeoutMs;
   const result = spawnSync(this.binaryPath, [], {
     input: payload,
     cwd: (this as unknown as { cwd: string }).cwd,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
   });
 
   if (result.error !== undefined) {
@@ -1176,12 +1178,14 @@ CompilerClient.prototype.compileProject = function (
     },
   });
 
+  const timeoutMs = (this as unknown as { timeoutMs?: number }).timeoutMs;
   const result = spawnSync(this.binaryPath, [], {
     input: payload,
     cwd: (this as unknown as { cwd: string }).cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
   });
 
   if (result.error !== undefined) {

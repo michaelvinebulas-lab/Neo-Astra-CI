@@ -377,9 +377,24 @@ impl ExplainResponse {
 
 /// Derives a stem name from a source path for output file naming
 /// (e.g. `"src/app/main.ns"` → `"main"`).
-fn module_stem(path: &str) -> &str {
+fn module_stem(path: &str) -> String {
     let base = path.rsplit(&['/', '\\'][..]).next().unwrap_or(path);
-    base.strip_suffix(".ns").unwrap_or(base)
+    let base = base.strip_suffix(".ns").unwrap_or(base);
+    let filtered: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if filtered.is_empty() {
+        "module".to_owned()
+    } else {
+        filtered
+    }
 }
 
 const BASE64_ALPHABET: &[u8; 64] =

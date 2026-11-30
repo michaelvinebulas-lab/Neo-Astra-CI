@@ -17,6 +17,9 @@ export function capTranscript(text: string, maxChars = 20000): {
 } {
   if (text.length <= maxChars) return { text, truncated: false };
   const marker = `\n[output capped at ${String(maxChars)} characters]`;
+  if (marker.length >= maxChars) {
+    return { text: marker.slice(0, maxChars), truncated: true };
+  }
   const shown = Math.max(0, maxChars - marker.length);
   return {
     text: `${text.slice(0, shown)}${marker}`,
@@ -82,6 +85,19 @@ import(${JSON.stringify(specifier(entry))})
 
     let output = "";
     let transcript = "";
+    let truncated = false;
+    const appendCapped = (current: string, text: string): string => {
+      if (current.length >= maxChars) {
+        truncated = true;
+        return current;
+      }
+      const room = maxChars - current.length;
+      if (text.length > room) {
+        truncated = true;
+        return current + text.slice(0, room);
+      }
+      return current + text;
+    };
     let settled = false;
     const finish = (result: RunResult | undefined, error?: Error): void => {
       if (settled) return;
@@ -105,24 +121,25 @@ import(${JSON.stringify(specifier(entry))})
       const type = message["type"];
       const text = String(message["text"] ?? "");
       if (type === "stdout" || type === "stderr") {
-        if (type === "stdout") output += text;
-        transcript += `[${type}] ${text}`;
+        if (type === "stdout") output = appendCapped(output, text);
+        transcript = appendCapped(transcript, `[${type}] ${text}`);
         return;
       }
       if (type === "exit") {
-        transcript += `[exit] ${text}\n`;
+        transcript = appendCapped(transcript, `[exit] ${text}\n`);
         return;
       }
       if (type === "error") {
         finish(undefined, new Error(text));
         return;
       }
+      if (type !== "done") return;
       const trimmed = expected.trim();
       const capped = capTranscript(transcript, maxChars);
       finish({
         output,
         transcript: capped.text,
-        truncated: capped.truncated,
+        truncated: truncated || capped.truncated,
         passed: trimmed === "" ? undefined : output.trim() === trimmed,
       });
     };

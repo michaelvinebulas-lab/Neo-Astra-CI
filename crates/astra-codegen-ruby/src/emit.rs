@@ -68,10 +68,12 @@ fn is_ruby_keyword(name: &str) -> bool {
 fn ident(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 1);
     for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
+        if ch.is_alphanumeric() || ch == '_' {
             out.push(ch);
-        } else {
+        } else if ch.is_ascii() {
             out.push('_');
+        } else {
+            out.push_str(&format!("_u{:x}_", ch as u32));
         }
     }
     if out.is_empty() {
@@ -103,6 +105,7 @@ fn string_literal(value: &str) -> String {
         match ch {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
+            '#' => out.push_str("\\#"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
@@ -306,10 +309,23 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn strip_suffix(text: &str) -> String {
+        let mut cleaned = text.replace('_', "");
+        for suffix in [
+            "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64",
+        ] {
+            if cleaned.ends_with(suffix) {
+                cleaned.truncate(cleaned.len() - suffix.len());
+                break;
+            }
+        }
+        cleaned
+    }
+
     fn literal(&self, literal: &Literal) -> String {
         match literal {
-            Literal::Integer(text) => text.clone(),
-            Literal::Float(text) => text.clone(),
+            Literal::Integer(text) => Self::strip_suffix(text),
+            Literal::Float(text) => Self::strip_suffix(text),
             Literal::String(text) => string_literal(text),
             Literal::Bytes(bytes) => format!(
                 "[{}]",
@@ -637,6 +653,7 @@ impl<'a> Emitter<'a> {
         head: &str,
     ) -> String {
         let pad0 = pad(indent);
+        let has_elsif = matches!(else_branch, Some(ElseBranch::If(_)));
         let (keyword, rendered_condition) = if head == "elsif" {
             ("elsif", self.expression(condition))
         } else if let ExprKind::Unary {
@@ -644,7 +661,13 @@ impl<'a> Emitter<'a> {
             operand,
         } = &condition.kind
         {
-            ("unless", self.expression(operand))
+            if has_elsif {
+                // Ruby does not allow `elsif` on an `unless`; keep a normal
+                // `if` with an explicit negation for else-if chains.
+                ("if", format!("!({})", self.expression(operand)))
+            } else {
+                ("unless", self.expression(operand))
+            }
         } else {
             ("if", self.expression(condition))
         };
@@ -815,12 +838,24 @@ impl<'a> Emitter<'a> {
             "push" => format!("{value}.push({})", first()),
             "insert" => format!("AstraRT.hash_insert({value}, {}, {})", first(), second()),
             "get" => format!("AstraRT.hash_get({value}, {})", first()),
-            "contains_key" => format!("{value}.key?({})", first()),
+            "contains_key" | "contains" => format!("{value}.key?({})", first()),
+            "is_empty" => format!("{value}.empty?"),
+            "is_some" => format!("{value}.some?"),
+            "is_none" => format!("{value}.none?"),
+            "is_ok" => format!("{value}.ok?"),
+            "is_err" => format!("{value}.err?"),
+            "unwrap" => format!("{value}.unwrap"),
+            "unwrap_err" => format!("{value}.unwrap_err"),
+            "unwrap_or" => format!("AstraRT.unwrap_or({value}, {})", first()),
+            "error" => format!("{value}.error"),
             "remove" | "delete" => format!("{value}.delete({})", first()),
             "bytes" => format!("AstraRT.str_bytes({value})"),
             "chars" => format!("{value}.chars.to_a"),
             "to_int" => format!("AstraRT.parse_int({value})"),
-            _ => format!("{value}.{}({})", ident(member), args.join(", ")),
+            _ => return self.reject(
+                "NS8021",
+                format!("method '{member}' is not supported by the Ruby backend first slice"),
+            ),
         }
     }
 
@@ -1060,6 +1095,13 @@ impl<'a> Emitter<'a> {
                 format!("{header}# type alias {} = {alias}\n", ident(&declaration.name))
             }
             ItemKind::ForeignModule(declaration) => {
+                // The embedded runtime deliberately has no Ruby-side foreign
+                // dispatcher; emitting a raising stub silently changed program
+                // behaviour, so reject the surface instead.
+                self.reject(
+                    "NS8021",
+                    "foreign modules are not supported by the Ruby backend first slice",
+                );
                 let module = const_name(&declaration.name);
                 let mut functions = String::new();
                 for function in &declaration.functions {

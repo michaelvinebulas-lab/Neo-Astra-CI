@@ -63,11 +63,27 @@ pub fn parse_toolchain_policy(
             format!("unknown toolchain family '{}'", family),
         ));
     }
-    if parts.len() == 2 && parts[1].is_empty() {
-        return Err((
-            "NS9101".to_owned(),
-            "toolchain.c version must not be empty".to_owned(),
-        ));
+    if parts.len() == 2 {
+        let version = parts[1];
+        if version.is_empty() {
+            return Err((
+                "NS9101".to_owned(),
+                "toolchain.c version must not be empty".to_owned(),
+            ));
+        }
+        if !version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+            || version == "."
+            || version == ".."
+            || version.contains("/")
+            || version.contains("\\")
+        {
+            return Err((
+                "NS9101".to_owned(),
+                "toolchain.c version contains illegal characters".to_owned(),
+            ));
+        }
     }
     Ok(ToolchainPolicy { request })
 }

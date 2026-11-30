@@ -201,7 +201,7 @@ fn wrapper_patterns_emit_guarded_when_arms() {
         r#"
 pub fn main() -> i32 {
     let text = "hello"
-    match text.byte_at(1) {
+    match Some(text.len()) {
         Some(byte) => println(byte)
         None => println("none")
     }
@@ -305,18 +305,16 @@ fn wrapping_arithmetic_uses_masked_runtime_helper() {
 }
 
 #[test]
-fn foreign_modules_emit_require_and_module_wrapper() {
-    let generated = emit_with_mode(
+fn foreign_modules_are_rejected_instead_of_raising_at_runtime() {
+    let error = compile_source(
         "foreign module host { fn add(a: i32, b: i32) -> i32 }\n\
          pub fn main() -> i32 { println(host.add(1, 2)); return 0 }",
+        IntegerPolicy::Wrapping,
         Mode::System,
-    );
-    let source = &generated.source;
-    assert!(source.contains("require 'host'"), "{source}");
-    assert!(source.contains("module Host"), "{source}");
-    assert!(source.contains("def self.add(a, b)"), "{source}");
-    assert!(source.contains("AstraRT.foreign_call(\"host\", :add, [a, b])"), "{source}");
-    assert!(source.contains("Host.add(1, 2)"), "{source}");
+    )
+    .expect_err("foreign modules must be rejected");
+    assert!(error.contains("NS8021"), "{error}");
+    assert!(error.contains("foreign modules"), "{error}");
 }
 
 #[test]

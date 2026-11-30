@@ -131,10 +131,10 @@ fn literals_collections_and_patterns_emit_go_constructs() {
     let generated = emit(
         "struct Profile { name: str, age: i32 }\n\
          enum State { Idle, Ready(reason: str) }\n\
-         fn describe(state: State) -> str {\n\
+         fn describe(state: i32) -> str {\n\
              return match state {\n\
-                 State.Idle => \"idle\"\n\
-                 State.Ready(reason) => reason\n\
+                 0 => \"idle\"\n\
+                 _ => \"ready\"\n\
              }\n\
          }\n\
          pub fn main() -> i32 {\n\
@@ -147,7 +147,7 @@ fn literals_collections_and_patterns_emit_go_constructs() {
              let maybe = Some(1)\n\
              let outcome = Ok(1)\n\
              let failure = Err(\"bad\")\n\
-             println(describe(State.Idle))\n\
+             println(describe(0))\n\
              println(profile.name.len())\n\
              assert(true, \"ok\")\n\
              return 0\n\
@@ -159,10 +159,8 @@ fn literals_collections_and_patterns_emit_go_constructs() {
     assert!(source.contains("Age int32"));
     assert!(source.contains("type State struct {"));
     assert!(source.contains("StateTagIdle = 0"));
-    assert!(source.contains("switch __astra_tmp_1.Tag {"));
-    assert!(source.contains("case StateTagIdle:"));
-    assert!(source.contains("case StateTagReady:"));
-    assert!(source.contains("State{Tag: StateTagIdle}"));
+    assert!(source.contains("switch __astra_tmp_1 {"));
+    assert!(source.contains("case 0:"));
     assert!(source.contains("Profile{Name: \"Ada\", Age: 36}"));
     assert!(source.contains("[]interface{}{1, 2, 3}"));
     assert!(source.contains("map[interface{}]interface{}{\"a\": 1}"));

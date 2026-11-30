@@ -76,29 +76,42 @@ pub const RUNTIME_WAT: &str = r#"
   (func $astra_alloc (param $size i32) (result i32)
     (local $ptr i32)
     (local $total i32)
-    ;; header: size(4) + mark(4) + next(4) = 12 bytes, rounded to 16.
+    (local $block_size i32)
+    (local $growth i32)
+    ;; header: size(4) + mark(4) + next(4) + pad(4) = 16 bytes.
     (local.set $total (i32.and (i32.add (i32.add (local.get $size) (i32.const 15)) (i32.const -1)) (i32.const -16)))
-    ;; Prefer the free list.
+    ;; Prefer a free block only when it is large enough for this request.
     (if (i32.ne (global.get $astra_free) (i32.const -1))
       (then
         (local.set $ptr (global.get $astra_free))
-        (global.set $astra_free (i32.load offset=8 (local.get $ptr)))
-        (i32.store offset=4 (local.get $ptr) (i32.const 0))
-        (return (i32.add (local.get $ptr) (i32.const 12)))
+        (local.set $block_size (i32.load (local.get $ptr)))
+        (if (i32.ge_u (local.get $block_size) (local.get $total))
+          (then
+            (global.set $astra_free (i32.load offset=8 (local.get $ptr)))
+            (i32.store offset=4 (local.get $ptr) (i32.const 0))
+            (return (i32.add (local.get $ptr) (i32.const 16)))
+          )
+        )
       )
     )
-    ;; Grow linear memory when the bump pointer would exceed it.
-    (if (i32.gt_u (i32.add (global.get $astra_hp) (local.get $total)) (memory.size))
-      (then
-        (drop (memory.grow (i32.const 1)))
+    ;; memory.size returns pages; compare against bytes and grow until enough.
+    (block $grown
+      (loop $grow
+        (br_if $grown (i32.ge_u (i32.shl (memory.size) (i32.const 16)) (i32.add (global.get $astra_hp) (local.get $total))))
+        (local.set $growth (memory.grow (i32.const 1)))
+        (br_if $grown (i32.eq (local.get $growth) (i32.const -1)))
+        (br $grow)
       )
+    )
+    (if (i32.lt_u (i32.shl (memory.size) (i32.const 16)) (i32.add (global.get $astra_hp) (local.get $total)))
+      (then (return (i32.const -1)))
     )
     (local.set $ptr (global.get $astra_hp))
     (global.set $astra_hp (i32.add (local.get $ptr) (i32.add (local.get $total) (i32.const 16))))
     (i32.store (local.get $ptr) (local.get $total))
     (i32.store offset=4 (local.get $ptr) (i32.const 0))
     (i32.store offset=8 (local.get $ptr) (i32.const -1))
-    (i32.add (local.get $ptr) (i32.const 12))
+    (i32.add (local.get $ptr) (i32.const 16))
   )
 
   (func $astra_gc_mark (param $root i32)
@@ -136,14 +149,38 @@ pub const RUNTIME_WAT: &str = r#"
   )
 "#;
 
-fn eval_const(expr: &Expr) -> Option<i64> {
+fn parse_integer(text: &str) -> Option<i32> {
+    let mut cleaned = text.replace('_', "");
+    for suffix in [
+        "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize",
+    ] {
+        if cleaned.ends_with(suffix) {
+            cleaned.truncate(cleaned.len() - suffix.len());
+            break;
+        }
+    }
+    let (radix, digits) = if let Some(rest) = cleaned.strip_prefix("0x").or_else(|| cleaned.strip_prefix("0X")) {
+        (16, rest)
+    } else if let Some(rest) = cleaned.strip_prefix("0b").or_else(|| cleaned.strip_prefix("0B")) {
+        (2, rest)
+    } else {
+        (10, cleaned.as_str())
+    };
+    let wide = i64::from_str_radix(digits, radix).ok()?;
+    i32::try_from(wide).ok()
+}
+
+/// Constant folding uses wrapping i32 arithmetic, matching the only integer
+/// policy this target accepts. Values outside i32 are rejected rather than
+/// emitted as out-of-range `i32.const` literals.
+fn eval_const(expr: &Expr) -> Option<i32> {
     match &expr.kind {
-        ExprKind::Literal(Literal::Integer(text)) => text.replace('_', "").parse().ok(),
+        ExprKind::Literal(Literal::Integer(text)) => parse_integer(text),
         ExprKind::Unary { operator, operand } => {
             let value = eval_const(operand)?;
             match operator {
-                UnaryOp::Negate => Some(-value),
-                UnaryOp::Not => Some((value == 0) as i64),
+                UnaryOp::Negate => Some(value.wrapping_neg()),
+                UnaryOp::Not => Some((value == 0) as i32),
             }
         }
         ExprKind::Binary {
@@ -154,10 +191,12 @@ fn eval_const(expr: &Expr) -> Option<i64> {
             let lhs = eval_const(left)?;
             let rhs = eval_const(right)?;
             match operator {
-                BinaryOp::Add | BinaryOp::AddWrap => lhs.checked_add(rhs),
-                BinaryOp::Subtract | BinaryOp::SubtractWrap => lhs.checked_sub(rhs),
-                BinaryOp::Multiply | BinaryOp::MultiplyWrap => lhs.checked_mul(rhs),
-                BinaryOp::Divide => lhs.checked_div(rhs),
+                BinaryOp::Add | BinaryOp::AddWrap => Some(lhs.wrapping_add(rhs)),
+                BinaryOp::Subtract | BinaryOp::SubtractWrap => Some(lhs.wrapping_sub(rhs)),
+                BinaryOp::Multiply | BinaryOp::MultiplyWrap => Some(lhs.wrapping_mul(rhs)),
+                BinaryOp::Divide if rhs != 0 => Some(lhs.wrapping_div(rhs)),
+                BinaryOp::DivideWrap if rhs != 0 => Some(lhs.wrapping_div(rhs)),
+                BinaryOp::Remainder if rhs != 0 => Some(lhs.wrapping_rem(rhs)),
                 _ => None,
             }
         }
@@ -184,20 +223,73 @@ pub fn generate(module: &WasmModule, target: Target) -> Result<GeneratedWasm, Ba
     }
 
     let mut functions = String::new();
-    let mut main_value = 0i64;
+    let mut main_value = 0i32;
+    let mut has_main = false;
     for item in &module.ast.items {
         let ItemKind::Function(function) = &item.kind else {
             continue;
         };
-        if !function.parameters.is_empty() || !function.body.statements.is_empty() {
-            let value = function.body.statements.iter().find_map(|statement| {
-                if let StmtKind::Return { value } = &statement.kind {
-                    value.as_ref().and_then(eval_const)
-                } else {
-                    None
-                }
-            });
-            if value.is_none() || function.body.statements.len() != 1 {
+        if !function
+            .name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || function.name.starts_with("astra_")
+            || matches!(function.name.as_str(), "astra_print" | "wasi_fd_write")
+        {
+            return Err(BackendError::new(
+                "NS8001",
+                format!(
+                    "function name '{}' is not a legal Wasm identifier for this target",
+                    function.name
+                ),
+            ));
+        }
+        if !function.parameters.is_empty() {
+            return Err(BackendError::new(
+                "NS8001",
+                format!(
+                    "{}: parameters are not supported by the Wasm first slice",
+                    function.name
+                ),
+            ));
+        }
+        if function
+            .return_type
+            .as_ref()
+            .and_then(|ty| match &ty.kind {
+                astra_core::ast::TypeKind::Path(path) => path.segments.last().map(String::as_str),
+                _ => None,
+            })
+            != Some("i32")
+        {
+            return Err(BackendError::new(
+                "NS8001",
+                format!(
+                    "{}: only i32 return types are supported by the Wasm first slice",
+                    function.name
+                ),
+            ));
+        }
+        if function.body.statements.len() != 1 {
+            return Err(BackendError::new(
+                "NS8001",
+                format!(
+                    "{}: only a single constant return is supported by the Wasm first slice",
+                    function.name
+                ),
+            ));
+        }
+        let value = match &function.body.statements[0].kind {
+            StmtKind::Return { value: Some(value) } => eval_const(value).ok_or_else(|| {
+                BackendError::new(
+                    "NS8001",
+                    format!(
+                        "{}: constant expression is not supported by the Wasm first slice",
+                        function.name
+                    ),
+                )
+            })?,
+            _ => {
                 return Err(BackendError::new(
                     "NS8001",
                     format!(
@@ -206,22 +298,20 @@ pub fn generate(module: &WasmModule, target: Target) -> Result<GeneratedWasm, Ba
                     ),
                 ));
             }
-        }
-        let value = function
-            .body
-            .statements
-            .iter()
-            .find_map(|statement| match &statement.kind {
-                StmtKind::Return { value } => value.as_ref().and_then(eval_const),
-                _ => None,
-            })
-            .unwrap_or(0);
+        };
         if function.name == "main" {
             main_value = value;
+            has_main = true;
         }
         functions.push_str(&format!(
             "  (func ${} (result i32) (i32.const {}))\n",
             function.name, value
+        ));
+    }
+    if !has_main {
+        return Err(BackendError::new(
+            "NS8001",
+            "the Wasm target requires a main function",
         ));
     }
 
@@ -229,9 +319,13 @@ pub fn generate(module: &WasmModule, target: Target) -> Result<GeneratedWasm, Ba
         Target::Web => "(import \"env\" \"astra_print\" (func $astra_print (param i32 i32)))",
         Target::Wasi => "(import \"wasi_snapshot_preview1\" \"fd_write\" (func $wasi_fd_write (param i32 i32 i32 i32) (result i32)))",
     };
+    let safe_name: String = module
+        .name
+        .chars()
+        .map(|c| if c.is_control() { '_' } else { c })
+        .collect();
     let wat = format!(
-        "(module\n  ;; Generated by astra-codegen-wasm for {}\n  {imports}\n  (memory (export \"memory\") 1)\n  (table 1 funcref)\n{RUNTIME_WAT}\n{functions}  (func (export \"astra_main\") (result i32) (i32.const {main_value}))\n)\n",
-        module.name
+        "(module\n  ;; Generated by astra-codegen-wasm for {safe_name}\n  {imports}\n  (memory (export \"memory\") 1)\n  (table 1 funcref)\n{RUNTIME_WAT}\n{functions}  (func (export \"astra_main\") (result i32) (i32.const {main_value}))\n)\n"
     );
     Ok(GeneratedWasm {
         wat,

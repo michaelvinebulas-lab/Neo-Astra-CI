@@ -675,8 +675,16 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Map(entries) => self.map_literal(entries, expression),
             ExprKind::Tuple(elements) => {
+                let types: Vec<String> = elements
+                    .iter()
+                    .map(|e| {
+                        self.type_of(e)
+                            .map(|ty| self.semantic_type(&ty))
+                            .unwrap_or_else(|| "Object".to_owned())
+                    })
+                    .collect();
                 let values: Vec<String> = elements.iter().map(|e| self.expression(e)).collect();
-                format!("{}({})", tuple_ctor(&values), values.join(", "))
+                format!("{}({})", tuple_ctor(&types), values.join(", "))
             }
             ExprKind::StructInit { path, fields } => {
                 let name = path.segments.last().map(String::as_str).unwrap_or("");
@@ -1832,6 +1840,9 @@ fn module_stem(name: &str) -> String {
         .collect();
     if out.is_empty() || out.as_bytes()[0].is_ascii_digit() {
         out.insert(0, 'A');
+    }
+    if is_java_keyword(&out) || is_java_keyword(&out.to_lowercase()) {
+        out.push('_');
     }
     out
 }

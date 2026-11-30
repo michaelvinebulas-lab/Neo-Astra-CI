@@ -4867,7 +4867,7 @@ function createScriptSourceMap(
   sourceText: string,
   bodySpan: Span,
 ): string {
-  const headerLines = 2;
+  const headerLines = 0;
   const bodyStartLine = lineAt(sourceText, bodySpan.start);
   const sourceLineCount = sourceText.split("\n").length;
   const generatedLines = code.split("\n");
@@ -4927,7 +4927,7 @@ function composeTranspiledScriptSourceMap(
   if (!isRecord(parsed) || typeof parsed["mappings"] !== "string") {
     return undefined;
   }
-  const headerLines = 2;
+  const headerLines = 0;
   const mappings = `${";".repeat(headerLines)}${parsed["mappings"]}`;
   const names = Array.isArray(parsed["names"])
     ? parsed["names"].filter((name): name is string => typeof name === "string")
@@ -4949,13 +4949,23 @@ function createSourceMap(
 ): string {
   const mappedLines = new Map<number, number>();
   let searchFrom = 0;
+  let lineScanPos = 0;
+  let generatedLine = 0;
   for (const anchor of anchors) {
     const index = code.indexOf(anchor.text, searchFrom);
     if (index < 0) {
       continue;
     }
+    // Anchors are found in monotonically increasing order, so count only the
+    // newlines between the previous anchor and this one. Scanning from offset
+    // zero for every anchor made source-map generation quadratic.
+    for (let offset = lineScanPos; offset < index; offset += 1) {
+      if (code[offset] === "\n") {
+        generatedLine += 1;
+      }
+    }
+    lineScanPos = index;
     searchFrom = index + anchor.text.length;
-    const generatedLine = lineAt(code, index);
     if (!mappedLines.has(generatedLine)) {
       mappedLines.set(generatedLine, lineAt(sourceText, anchor.span.start));
     }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use astra_compiler_api::{
@@ -991,7 +991,19 @@ fn output_dir(project: &ProjectManifests, target: &TargetSection, target_name: &
                 .as_ref()
                 .and_then(|build| build.out_dir.as_ref())
         })
-        .map(|path| project.root.join(path))
+        .map(|path| {
+            // Keep outDir inside the project root: drop absolute prefixes and
+            // `..` components from an untrusted manifest path.
+            let mut relative = PathBuf::new();
+            for component in Path::new(path).components() {
+                match component {
+                    Component::Normal(part) => relative.push(part),
+                    Component::CurDir => {}
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_) => {}
+                }
+            }
+            project.root.join(relative)
+        })
         .unwrap_or_else(|| project.root.join("dist").join(target_name))
 }
 
