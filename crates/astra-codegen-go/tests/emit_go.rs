@@ -76,9 +76,7 @@ fn emit(source: &str) -> GeneratedGo {
 /// Emits from a checked module so annotations drive type-directed lowering.
 fn try_emit_checked(source: &str, edition: Edition) -> Result<GeneratedGo, BackendError> {
     let checked = check_source(source, CheckOptions::new(Mode::Core).with_edition(edition))
-        .unwrap_or_else(|diagnostics| {
-            panic!("check failed for {source:?}: {diagnostics:?}")
-        });
+        .unwrap_or_else(|diagnostics| panic!("check failed for {source:?}: {diagnostics:?}"));
     let name = if checked.module.name.is_empty() {
         "app.test".to_owned()
     } else {
@@ -400,10 +398,16 @@ fn maps_presence_get_index_and_contains_are_lowered_consistently() {
     );
     let source = generated.source;
     assert!(source.contains("astraMapGet(scores, \"a\")"), "{source}");
-    assert!(source.contains("(astraMapGet(scores, \"a\")).Set"), "{source}");
+    assert!(
+        source.contains("(astraMapGet(scores, \"a\")).Set"),
+        "{source}"
+    );
     assert_eq!(source.matches("astraContains(scores,").count(), 2);
     assert!(source.contains("astraMapIndex(scores, \"a\")"), "{source}");
-    assert!(source.contains("astraMapInsert(scores, \"b\", 2)"), "{source}");
+    assert!(
+        source.contains("astraMapInsert(scores, \"b\", 2)"),
+        "{source}"
+    );
     assert!(source.contains("func astraMapGet["), "{source}");
     assert!(source.contains("func astraMapIndex["), "{source}");
 
@@ -465,10 +469,26 @@ fn option_and_result_constructors_use_checked_type_arguments() {
         Edition::V0_1,
     )
     .expect("checked emission should succeed");
-    assert!(generated.source.contains("astraNone[int32]()"), "{}", generated.source);
-    assert!(generated.source.contains("astraSome[int32](1)"), "{}", generated.source);
-    assert!(generated.source.contains("astraOk[int32](1)"), "{}", generated.source);
-    assert!(generated.source.contains("astraErr[int32]("), "{}", generated.source);
+    assert!(
+        generated.source.contains("astraNone[int32]()"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("astraSome[int32](1)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("astraOk[int32](1)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("astraErr[int32]("),
+        "{}",
+        generated.source
+    );
 }
 
 #[test]
@@ -541,7 +561,11 @@ fn cgo_declarations_reject_non_ffi_safe_types_and_keep_spelling() {
         "{}",
         generated.source
     );
-    assert!(generated.source.contains("C.c_add(1, 2)"), "{}", generated.source);
+    assert!(
+        generated.source.contains("C.c_add(1, 2)"),
+        "{}",
+        generated.source
+    );
 }
 
 #[test]
@@ -572,7 +596,10 @@ fn helper_namespace_and_generated_temporaries_are_hygienic() {
     );
     let source = generated.source;
     assert!(source.contains("astraUser_astraPrintln"), "{source}");
-    assert!(source.contains("astraPrintln(astraUser_astraPrintln)"), "{source}");
+    assert!(
+        source.contains("astraPrintln(astraUser_astraPrintln)"),
+        "{source}"
+    );
     assert!(source.contains("__astra_tmp_2 :="), "{source}");
 }
 

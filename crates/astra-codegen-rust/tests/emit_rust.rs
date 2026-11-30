@@ -14,8 +14,7 @@ fn compile_source(
     mode: Mode,
 ) -> Result<GeneratedRust, String> {
     let module = parse(source).map_err(|error| format!("parse failed: {error:?}"))?;
-    let resolved =
-        resolve_module(&module).map_err(|error| format!("resolve failed: {error:?}"))?;
+    let resolved = resolve_module(&module).map_err(|error| format!("resolve failed: {error:?}"))?;
     let checked = check_resolved(&module, &resolved, CheckOptions::new(mode))
         .map_err(|error| format!("type check failed: {error:?}"))?;
     let rust_module = RustModule {

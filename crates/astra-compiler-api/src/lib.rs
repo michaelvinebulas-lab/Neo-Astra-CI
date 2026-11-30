@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use astra_capabilities::{Mode, ModeInference, infer_module_mode_named, infer_project};
 #[allow(unused_imports)]
 use astra_codegen_c::{CModule, IntegerPolicy as CIntegerPolicy};
-use astra_codegen_rust::{IntegerPolicy as RustIntegerPolicy, RustModule};
 use astra_codegen_mc::{self as mc_backend, Target as McTarget};
+use astra_codegen_rust::{IntegerPolicy as RustIntegerPolicy, RustModule};
 use astra_codegen_wasm::{
     self as wasm_backend, IntegerPolicy as WasmIntegerPolicy, Target as WasmTarget, WasmModule,
 };
@@ -1017,9 +1017,8 @@ pub fn compile_project(request: &ProjectCompileRequest) -> ProjectCompileRespons
                 // Strip a trailing `.ns` before replacing separators so the
                 // artifact filename matches the stem used for symbol
                 // qualification and `#include` directives in the emitter.
-                let stem = sanitize_artifact_stem(
-                    entry.key.strip_suffix(".ns").unwrap_or(&entry.key),
-                );
+                let stem =
+                    sanitize_artifact_stem(entry.key.strip_suffix(".ns").unwrap_or(&entry.key));
                 let c_filename = format!("{stem}.c");
                 let h_filename = format!("{stem}.h");
                 modules.push(ModuleCompileArtifact {
@@ -1078,8 +1077,7 @@ impl FrontendCompiler {
     pub fn compile(&self, request: &CompileRequest) -> CompileResponse {
         if !matches!(
             request.target.as_str(),
-            "js"
-                | "ts"
+            "js" | "ts"
                 | "c"
                 | "rust"
                 | "go"
@@ -1182,7 +1180,9 @@ impl FrontendCompiler {
                                             ast: module.clone(),
                                             hir: checked.module.clone(),
                                             annotations: checked.annotations.clone(),
-                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            manual_memory_scopes: checked
+                                                .manual_memory_scopes
+                                                .clone(),
                                             integer_policy: match request.integer_policy {
                                                 IntegerPolicy::Wrapping => CIntegerPolicy::Wrapping,
                                                 IntegerPolicy::SafeChecked => {
@@ -1234,9 +1234,13 @@ impl FrontendCompiler {
                                             ast: module.clone(),
                                             hir: checked.module.clone(),
                                             annotations: checked.annotations.clone(),
-                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            manual_memory_scopes: checked
+                                                .manual_memory_scopes
+                                                .clone(),
                                             integer_policy: match request.integer_policy {
-                                                IntegerPolicy::Wrapping => RustIntegerPolicy::Wrapping,
+                                                IntegerPolicy::Wrapping => {
+                                                    RustIntegerPolicy::Wrapping
+                                                }
                                                 IntegerPolicy::SafeChecked => {
                                                     RustIntegerPolicy::SafeChecked
                                                 }
@@ -1277,11 +1281,19 @@ impl FrontendCompiler {
                                             ast: module.clone(),
                                             hir: checked.module.clone(),
                                             annotations: checked.annotations.clone(),
-                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            manual_memory_scopes: checked
+                                                .manual_memory_scopes
+                                                .clone(),
                                             integer_policy: match request.integer_policy {
-                                                IntegerPolicy::Wrapping => astra_codegen_go::IntegerPolicy::Wrapping,
-                                                IntegerPolicy::SafeChecked => astra_codegen_go::IntegerPolicy::SafeChecked,
-                                                IntegerPolicy::Arbitrary => astra_codegen_go::IntegerPolicy::Arbitrary,
+                                                IntegerPolicy::Wrapping => {
+                                                    astra_codegen_go::IntegerPolicy::Wrapping
+                                                }
+                                                IntegerPolicy::SafeChecked => {
+                                                    astra_codegen_go::IntegerPolicy::SafeChecked
+                                                }
+                                                IntegerPolicy::Arbitrary => {
+                                                    astra_codegen_go::IntegerPolicy::Arbitrary
+                                                }
                                             },
                                         };
                                         match astra_codegen_go::generate(&go_module) {
@@ -1313,11 +1325,19 @@ impl FrontendCompiler {
                                             ast: module.clone(),
                                             hir: checked.module.clone(),
                                             annotations: checked.annotations.clone(),
-                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            manual_memory_scopes: checked
+                                                .manual_memory_scopes
+                                                .clone(),
                                             integer_policy: match request.integer_policy {
-                                                IntegerPolicy::Wrapping => astra_codegen_lua::IntegerPolicy::Wrapping,
-                                                IntegerPolicy::SafeChecked => astra_codegen_lua::IntegerPolicy::SafeChecked,
-                                                IntegerPolicy::Arbitrary => astra_codegen_lua::IntegerPolicy::Arbitrary,
+                                                IntegerPolicy::Wrapping => {
+                                                    astra_codegen_lua::IntegerPolicy::Wrapping
+                                                }
+                                                IntegerPolicy::SafeChecked => {
+                                                    astra_codegen_lua::IntegerPolicy::SafeChecked
+                                                }
+                                                IntegerPolicy::Arbitrary => {
+                                                    astra_codegen_lua::IntegerPolicy::Arbitrary
+                                                }
                                             },
                                         };
                                         match astra_codegen_lua::generate(&lua_module) {
@@ -1349,11 +1369,19 @@ impl FrontendCompiler {
                                             ast: module.clone(),
                                             hir: checked.module.clone(),
                                             annotations: checked.annotations.clone(),
-                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            manual_memory_scopes: checked
+                                                .manual_memory_scopes
+                                                .clone(),
                                             integer_policy: match request.integer_policy {
-                                                IntegerPolicy::Wrapping => astra_codegen_ruby::IntegerPolicy::Wrapping,
-                                                IntegerPolicy::SafeChecked => astra_codegen_ruby::IntegerPolicy::SafeChecked,
-                                                IntegerPolicy::Arbitrary => astra_codegen_ruby::IntegerPolicy::Arbitrary,
+                                                IntegerPolicy::Wrapping => {
+                                                    astra_codegen_ruby::IntegerPolicy::Wrapping
+                                                }
+                                                IntegerPolicy::SafeChecked => {
+                                                    astra_codegen_ruby::IntegerPolicy::SafeChecked
+                                                }
+                                                IntegerPolicy::Arbitrary => {
+                                                    astra_codegen_ruby::IntegerPolicy::Arbitrary
+                                                }
                                             },
                                         };
                                         match astra_codegen_ruby::generate(&ruby_module) {
@@ -1385,11 +1413,19 @@ impl FrontendCompiler {
                                             ast: module.clone(),
                                             hir: checked.module.clone(),
                                             annotations: checked.annotations.clone(),
-                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            manual_memory_scopes: checked
+                                                .manual_memory_scopes
+                                                .clone(),
                                             integer_policy: match request.integer_policy {
-                                                IntegerPolicy::Wrapping => astra_codegen_java::IntegerPolicy::Wrapping,
-                                                IntegerPolicy::SafeChecked => astra_codegen_java::IntegerPolicy::SafeChecked,
-                                                IntegerPolicy::Arbitrary => astra_codegen_java::IntegerPolicy::Arbitrary,
+                                                IntegerPolicy::Wrapping => {
+                                                    astra_codegen_java::IntegerPolicy::Wrapping
+                                                }
+                                                IntegerPolicy::SafeChecked => {
+                                                    astra_codegen_java::IntegerPolicy::SafeChecked
+                                                }
+                                                IntegerPolicy::Arbitrary => {
+                                                    astra_codegen_java::IntegerPolicy::Arbitrary
+                                                }
                                             },
                                         };
                                         match astra_codegen_java::generate(&java_module) {
@@ -1424,10 +1460,15 @@ impl FrontendCompiler {
                                             ast: module.clone(),
                                             hir: checked.module.clone(),
                                             annotations: checked.annotations.clone(),
-                                            manual_memory_scopes: checked.manual_memory_scopes.clone(),
+                                            manual_memory_scopes: checked
+                                                .manual_memory_scopes
+                                                .clone(),
                                             integer_policy: match request.integer_policy {
-                                                IntegerPolicy::Wrapping => WasmIntegerPolicy::Wrapping,
-                                                IntegerPolicy::SafeChecked | IntegerPolicy::Arbitrary => {
+                                                IntegerPolicy::Wrapping => {
+                                                    WasmIntegerPolicy::Wrapping
+                                                }
+                                                IntegerPolicy::SafeChecked
+                                                | IntegerPolicy::Arbitrary => {
                                                     WasmIntegerPolicy::SafeChecked
                                                 }
                                             },
@@ -1468,24 +1509,32 @@ impl FrontendCompiler {
                                             McTarget::X86_64
                                         };
                                         match mc_backend::lower(&module) {
-                                            Ok(lowered) => match mc_backend::emit_object(&lowered, target) {
-                                                Ok(object) => {
-                                                    response = response.with_ir(ir).with_artifact(json!({
+                                            Ok(lowered) => {
+                                                match mc_backend::emit_object(&lowered, target) {
+                                                    Ok(object) => {
+                                                        response = response.with_ir(ir).with_artifact(json!({
                                                         "type": "machine-code",
                                                         "name": format!("{}.bin", module_stem(&request.source.path)),
                                                         "filename": format!("{}.bin", module_stem(&request.source.path)),
                                                         "contentBase64": base64_encode(&object),
                                                     }));
+                                                    }
+                                                    Err(backend_error) => {
+                                                        return CompileResponse::failure(vec![
+                                                            Diagnostic::error(
+                                                                backend_error.code,
+                                                                backend_error.message,
+                                                            ),
+                                                        ]);
+                                                    }
                                                 }
-                                                Err(backend_error) => {
-                                                    return CompileResponse::failure(vec![
-                                                        Diagnostic::error(backend_error.code, backend_error.message),
-                                                    ]);
-                                                }
-                                            },
+                                            }
                                             Err(backend_error) => {
                                                 return CompileResponse::failure(vec![
-                                                    Diagnostic::error(backend_error.code, backend_error.message),
+                                                    Diagnostic::error(
+                                                        backend_error.code,
+                                                        backend_error.message,
+                                                    ),
                                                 ]);
                                             }
                                         }

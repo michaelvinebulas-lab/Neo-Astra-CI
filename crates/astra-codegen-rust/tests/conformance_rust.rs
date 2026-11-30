@@ -38,8 +38,7 @@ fn normalize(text: &str) -> String {
 
 fn emit_case(source: &str) -> Result<GeneratedRust, String> {
     let module = parse(source).map_err(|error| format!("parse failed: {error:?}"))?;
-    let resolved =
-        resolve_module(&module).map_err(|error| format!("resolve failed: {error:?}"))?;
+    let resolved = resolve_module(&module).map_err(|error| format!("resolve failed: {error:?}"))?;
     let checked = check_resolved(&module, &resolved, CheckOptions::new(Mode::Core))
         .map_err(|error| format!("type check failed: {error:?}"))?;
     let rust_module = RustModule {
@@ -110,9 +109,10 @@ fn rust_backend_passes_supported_conformance_cases() {
     let mut failures = Vec::new();
 
     for path in &cases {
-        let name = Path::new(path)
-            .file_stem()
-            .map_or_else(|| "<unknown>".to_string(), |stem| stem.to_string_lossy().into_owned());
+        let name = Path::new(path).file_stem().map_or_else(
+            || "<unknown>".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
         let source = std::fs::read_to_string(path)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
         let result = emit_case(&source);

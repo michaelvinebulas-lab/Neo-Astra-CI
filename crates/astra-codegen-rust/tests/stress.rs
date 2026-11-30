@@ -23,7 +23,10 @@ fn compile_ns(source: &str) -> GeneratedRust {
         },
     )
     .unwrap_or_else(|error| {
-        panic!("parse stress program failed: {error:?}\n--- source head ---\n{}", &source[..source.len().min(600)])
+        panic!(
+            "parse stress program failed: {error:?}\n--- source head ---\n{}",
+            &source[..source.len().min(600)]
+        )
     });
     let resolved = resolve_module(&module).expect("resolve stress program");
     let checked = check_resolved(
@@ -84,7 +87,11 @@ fn build_release_binary(generated: &GeneratedRust) -> (std::path::PathBuf, tempf
         } else {
             name
         });
-    assert!(binary.is_file(), "release binary missing: {}", binary.display());
+    assert!(
+        binary.is_file(),
+        "release binary missing: {}",
+        binary.display()
+    );
     (binary, dir)
 }
 
@@ -160,16 +167,16 @@ fn stress_program(function_count: usize, entry_count: usize) -> String {
 fn expected_output(function_count: usize, entry_count: usize) -> String {
     // helper_i(i) = i + (0+1+2+3) + i = 2i + 6.
     let total = function_count * function_count + 5 * function_count;
-    format!(
-        "{total}\n{}\n20\n14\n13\nh\n42\n7\n13\n",
-        1 + entry_count
-    )
+    format!("{total}\n{}\n20\n14\n13\nh\n42\n7\n13\n", 1 + entry_count)
 }
 
 fn check_stress(function_count: usize, entry_count: usize) {
     let source = stress_program(function_count, entry_count);
     let lines = source.lines().count();
-    assert!(lines > 200, "stress program should be large, got {lines} lines");
+    assert!(
+        lines > 200,
+        "stress program should be large, got {lines} lines"
+    );
 
     let generated = compile_ns(&source);
     let generated_lines = generated.source.lines().count();

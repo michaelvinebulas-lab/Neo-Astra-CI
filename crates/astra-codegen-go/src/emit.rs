@@ -524,13 +524,10 @@ fn ast_sem_type(ty: &Type) -> astra_core::types::Type {
             Box::new(ast_sem_type(inner)),
             length.parse::<usize>().unwrap_or(0),
         ),
-        TypeKind::Map(key, value) => Sem::Map(
-            Box::new(ast_sem_type(key)),
-            Box::new(ast_sem_type(value)),
-        ),
-        TypeKind::Tuple(elements) => {
-            Sem::Tuple(elements.iter().map(ast_sem_type).collect())
+        TypeKind::Map(key, value) => {
+            Sem::Map(Box::new(ast_sem_type(key)), Box::new(ast_sem_type(value)))
         }
+        TypeKind::Tuple(elements) => Sem::Tuple(elements.iter().map(ast_sem_type).collect()),
         TypeKind::Function {
             parameters,
             return_type,
@@ -674,12 +671,18 @@ fn collect_stmt_bindings(
     expected_types: &mut HashMap<(usize, usize), astra_core::types::Type>,
 ) {
     match &statement.kind {
-        StmtKind::Let { name, ty, value, .. } => {
+        StmtKind::Let {
+            name, ty, value, ..
+        } => {
             user_identifiers.insert(local(name));
             let sem = ty
                 .as_ref()
                 .map(ast_sem_type)
-                .or_else(|| annotations.get(&(value.span.start, value.span.end)).cloned())
+                .or_else(|| {
+                    annotations
+                        .get(&(value.span.start, value.span.end))
+                        .cloned()
+                })
                 .or_else(|| infer_literal_sem(value));
             if let Some(sem) = sem {
                 variable_types.insert(name.clone(), sem);
@@ -806,7 +809,11 @@ fn collect_expr_bindings(
         ExprKind::Unary { operand, .. } | ExprKind::Propagate(operand) => {
             collect_expr_bindings(operand, annotations, user_identifiers);
         }
-        ExprKind::Binary { left, right, .. } | ExprKind::Assign { target: left, value: right } => {
+        ExprKind::Binary { left, right, .. }
+        | ExprKind::Assign {
+            target: left,
+            value: right,
+        } => {
             collect_expr_bindings(left, annotations, user_identifiers);
             collect_expr_bindings(right, annotations, user_identifiers);
         }
@@ -1241,12 +1248,10 @@ impl<'a> Emitter<'a> {
                 }
             }
             Sem::Generic(name) => exported(name),
-            Sem::Function(_) | Sem::Error | Sem::Unknown => {
-                self.reject(
-                    "NS8001",
-                    format!("semantic type '{ty}' has no Go representation"),
-                )
-            }
+            Sem::Function(_) | Sem::Error | Sem::Unknown => self.reject(
+                "NS8001",
+                format!("semantic type '{ty}' has no Go representation"),
+            ),
         }
     }
 
@@ -1359,7 +1364,10 @@ impl<'a> Emitter<'a> {
 
     fn match_expr(&mut self, value: &Expr, arms: &[MatchArm], whole: &Expr) -> String {
         if arms.iter().any(|arm| {
-            !matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Literal(_))
+            !matches!(
+                arm.pattern.kind,
+                PatternKind::Wildcard | PatternKind::Literal(_)
+            )
         }) {
             return self.reject(
                 "NS8021",
@@ -1450,9 +1458,7 @@ impl<'a> Emitter<'a> {
                     .unwrap_or_else(|| "interface{}".to_owned());
                 let body = self.block_value(block, 1);
                 let fallback = zero_value(&return_type);
-                format!(
-                    "func() {return_type} {{\n{body}\n    return {fallback}\n}}()"
-                )
+                format!("func() {return_type} {{\n{body}\n    return {fallback}\n}}()")
             }
             ExprKind::If {
                 condition,
@@ -1505,9 +1511,10 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Assign { target, value } => {
                 let lhs = match &target.kind {
-                    ExprKind::Index { target: container, index }
-                        if matches!(self.expr_sem_type(container), Some(Sem::Map(_, _))) =>
-                    {
+                    ExprKind::Index {
+                        target: container,
+                        index,
+                    } if matches!(self.expr_sem_type(container), Some(Sem::Map(_, _))) => {
                         // Keep `map[key] = value` a real assignment; the read
                         // form `astraMapIndex` is not assignable.
                         format!(
@@ -1630,7 +1637,12 @@ impl<'a> Emitter<'a> {
 
     /// A statement-position `if`, kept as a Go `if` so control flow is not
     /// trapped inside a function literal.
-    fn if_statement(&mut self, condition: &Expr, then_branch: &Block, else_branch: &Option<ElseBranch>) -> String {
+    fn if_statement(
+        &mut self,
+        condition: &Expr,
+        then_branch: &Block,
+        else_branch: &Option<ElseBranch>,
+    ) -> String {
         let condition = self.expression(condition);
         let then_block = self.block(then_branch, 0);
         match else_branch {
@@ -1661,18 +1673,12 @@ impl<'a> Emitter<'a> {
         let fallback = zero_value(&return_type);
         let condition = self.expression(condition);
         let then_body = self.block_value(then_branch, indent + 1);
-        let mut body = format!(
-            "if {condition} {{\n{then_body}\n{}}}",
-            pad(indent)
-        );
+        let mut body = format!("if {condition} {{\n{then_body}\n{}}}", pad(indent));
         match else_branch {
             None => {}
             Some(ElseBranch::Block(block)) => {
                 let else_body = self.block_value(block, indent + 1);
-                body.push_str(&format!(
-                    " else {{\n{else_body}\n{}}}",
-                    pad(indent)
-                ));
+                body.push_str(&format!(" else {{\n{else_body}\n{}}}", pad(indent)));
             }
             Some(ElseBranch::If(nested)) => {
                 body.push_str(&format!(" else {}", self.if_value(nested, indent)));
@@ -1875,10 +1881,7 @@ impl<'a> Emitter<'a> {
         use astra_core::types::Type as Sem;
         let target_ty = self.expr_sem_type(target);
         let is_map = matches!(&target_ty, Some(Sem::Map(_, _)));
-        let is_slice = matches!(
-            &target_ty,
-            Some(Sem::Array(_) | Sem::Slice(_) | Sem::Bytes)
-        );
+        let is_slice = matches!(&target_ty, Some(Sem::Array(_) | Sem::Slice(_) | Sem::Bytes));
         let is_fixed_array = matches!(&target_ty, Some(Sem::FixedArray(_, _)));
         let is_str = matches!(&target_ty, Some(Sem::Str));
         let rendered_target = self.expression(target);
@@ -1998,15 +2001,16 @@ impl<'a> Emitter<'a> {
                 _ => self.reject("NS8021", "unwrap requires a known Option or Result target"),
             },
             "unwrap_or" => match &target_ty {
-                Some(Sem::Option(_)) => format!(
-                    "astraUnwrapOptionOr({rendered_target}, {})",
-                    first()
+                Some(Sem::Option(_)) => {
+                    format!("astraUnwrapOptionOr({rendered_target}, {})", first())
+                }
+                Some(Sem::Result(_, _)) => {
+                    format!("astraUnwrapResultOr({rendered_target}, {})", first())
+                }
+                _ => self.reject(
+                    "NS8021",
+                    "unwrap_or requires a known Option or Result target",
                 ),
-                Some(Sem::Result(_, _)) => format!(
-                    "astraUnwrapResultOr({rendered_target}, {})",
-                    first()
-                ),
-                _ => self.reject("NS8021", "unwrap_or requires a known Option or Result target"),
             },
             "error" => {
                 if !matches!(&target_ty, Some(Sem::Result(_, _))) {
@@ -2175,10 +2179,7 @@ impl<'a> Emitter<'a> {
                                 String::new()
                             }
                             Some(
-                                Sem::Array(_)
-                                | Sem::Slice(_)
-                                | Sem::FixedArray(_, _)
-                                | Sem::Bytes,
+                                Sem::Array(_) | Sem::Slice(_) | Sem::FixedArray(_, _) | Sem::Bytes,
                             ) => {
                                 let iterable = self.expression(iterable);
                                 format!(

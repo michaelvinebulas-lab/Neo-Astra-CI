@@ -12,8 +12,8 @@ use astra_core::resolver::resolve_module;
 fn compile(source: &str) -> GeneratedRust {
     let module = parse(source).expect("parse");
     let resolved = resolve_module(&module).expect("resolve");
-    let checked = check_resolved(&module, &resolved, CheckOptions::new(Mode::System))
-        .expect("check");
+    let checked =
+        check_resolved(&module, &resolved, CheckOptions::new(Mode::System)).expect("check");
     let rust_module = RustModule {
         name: checked.module.name.clone(),
         ast: module,
@@ -83,7 +83,11 @@ fn generated_rust_binary_links_a_path_package() {
         .path()
         .join("target")
         .join("release")
-        .join(if cfg!(windows) { "pathpkg.exe" } else { "pathpkg" });
+        .join(if cfg!(windows) {
+            "pathpkg.exe"
+        } else {
+            "pathpkg"
+        });
     let output = Command::new(&binary).output().expect("run binary");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n");
     assert_eq!(output.status.code(), Some(0));

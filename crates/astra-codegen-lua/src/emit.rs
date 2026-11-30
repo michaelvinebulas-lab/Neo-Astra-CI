@@ -26,7 +26,8 @@ use crate::{BackendError, GeneratedLua, LuaModule, TARGET};
 fn is_lua_keyword(name: &str) -> bool {
     matches!(
         name,
-        "and" | "break"
+        "and"
+            | "break"
             | "do"
             | "else"
             | "elseif"
@@ -54,8 +55,7 @@ fn is_plain_lua_ident(name: &str) -> bool {
         Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
         _ => return false,
     }
-    !is_lua_keyword(name)
-        && characters.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    !is_lua_keyword(name) && characters.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 /// Sanitizes an Astra identifier into a legal, deterministic Lua identifier.
@@ -152,7 +152,13 @@ fn module_stem(name: &str) -> String {
 fn comment_text(value: &str) -> String {
     value
         .chars()
-        .map(|ch| if ch.is_control() || ch.is_whitespace() { '_' } else { ch })
+        .map(|ch| {
+            if ch.is_control() || ch.is_whitespace() {
+                '_'
+            } else {
+                ch
+            }
+        })
         .collect()
 }
 
@@ -212,12 +218,7 @@ fn semantic_width(ty: &SemType) -> Option<(u32, bool)> {
 
 fn ast_width(ty: &Type) -> Option<(u32, bool)> {
     if let TypeKind::Path(path) = &ty.kind {
-        width_from_name(
-            path.segments
-                .last()
-                .map(String::as_str)
-                .unwrap_or_default(),
-        )
+        width_from_name(path.segments.last().map(String::as_str).unwrap_or_default())
     } else {
         None
     }
@@ -249,24 +250,16 @@ fn expr_has_transfer(expression: &Expr) -> bool {
         ExprKind::Unary { operand, .. } | ExprKind::Propagate(operand) => {
             expr_has_transfer(operand)
         }
-        ExprKind::Binary { left, right, .. } => {
-            expr_has_transfer(left) || expr_has_transfer(right)
-        }
-        ExprKind::Assign { target, value } => {
-            expr_has_transfer(target) || expr_has_transfer(value)
-        }
+        ExprKind::Binary { left, right, .. } => expr_has_transfer(left) || expr_has_transfer(right),
+        ExprKind::Assign { target, value } => expr_has_transfer(target) || expr_has_transfer(value),
         ExprKind::Call { callee, arguments } => {
             expr_has_transfer(callee) || arguments.iter().any(expr_has_transfer)
         }
-        ExprKind::Index { target, index } => {
-            expr_has_transfer(target) || expr_has_transfer(index)
-        }
+        ExprKind::Index { target, index } => expr_has_transfer(target) || expr_has_transfer(index),
         ExprKind::Member { target, .. } | ExprKind::TypeArguments { target, .. } => {
             expr_has_transfer(target)
         }
-        ExprKind::Range { start, end, .. } => {
-            expr_has_transfer(start) || expr_has_transfer(end)
-        }
+        ExprKind::Range { start, end, .. } => expr_has_transfer(start) || expr_has_transfer(end),
         ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
             elements.iter().any(expr_has_transfer)
         }
@@ -605,7 +598,11 @@ impl<'a> Emitter<'a> {
     fn collect_pattern_names(&mut self, pattern: &Pattern) {
         match &pattern.kind {
             PatternKind::Identifier(name) => self.bind_name(name),
-            PatternKind::Tuple(patterns) | PatternKind::Constructor { arguments: patterns, .. } => {
+            PatternKind::Tuple(patterns)
+            | PatternKind::Constructor {
+                arguments: patterns,
+                ..
+            } => {
                 for pattern in patterns {
                     self.collect_pattern_names(pattern);
                 }
@@ -748,9 +745,9 @@ impl<'a> Emitter<'a> {
             ExprKind::Literal(Literal::Integer(text)) => {
                 integer_suffix(text).1.as_ref().and_then(semantic_width)
             }
-            ExprKind::Binary { left, right, .. } => self
-                .width_of(left)
-                .or_else(|| self.width_of(right)),
+            ExprKind::Binary { left, right, .. } => {
+                self.width_of(left).or_else(|| self.width_of(right))
+            }
             ExprKind::Unary { operand, .. } | ExprKind::Propagate(operand) => {
                 self.width_of(operand)
             }
@@ -778,10 +775,7 @@ impl<'a> Emitter<'a> {
                 return true;
             }
         }
-        matches!(
-            self.semantic_type_of(expression),
-            Some(SemType::Map(_, _))
-        )
+        matches!(self.semantic_type_of(expression), Some(SemType::Map(_, _)))
     }
 
     fn is_string_expr(&self, expression: &Expr) -> bool {
@@ -1047,10 +1041,7 @@ impl<'a> Emitter<'a> {
 
     fn struct_init(&mut self, name: &str, fields: &[FieldInit]) -> String {
         let parts = self.field_inits(fields);
-        format!(
-            "Astra.struct_init({}, {{ {parts} }})",
-            self.name(name)
-        )
+        format!("Astra.struct_init({}, {{ {parts} }})", self.name(name))
     }
 
     fn field_inits(&mut self, fields: &[FieldInit]) -> String {
@@ -1249,7 +1240,11 @@ impl<'a> Emitter<'a> {
                 if arguments.len() != 2 {
                     return self.reject("NS8021", "slice expects two bounds");
                 }
-                format!("Astra.slice({target}, {}, {})", first.unwrap(), second.unwrap())
+                format!(
+                    "Astra.slice({target}, {}, {})",
+                    first.unwrap(),
+                    second.unwrap()
+                )
             }
             "byte_at" => format!(
                 "Astra.byte_at({target}, {})",
@@ -1260,21 +1255,19 @@ impl<'a> Emitter<'a> {
                 first.unwrap_or_else(|| "0".to_owned())
             ),
             "bytes" => format!("Astra.bytes({target})"),
-            "to_int" | "parse_int" => {
-                match width {
-                    Some((bits, signed)) if bits <= 32 => format!(
-                        "Astra.parse_int({target}, {bits}, {signed})"
-                    ),
-                    Some((_, _)) => self.reject(
-                        "NS8021",
-                        "parse_int is not supported at this integer width by the Lua backend",
-                    ),
-                    None => self.reject(
-                        "NS8021",
-                        "parse_int requires a known integer width for the Lua backend",
-                    ),
+            "to_int" | "parse_int" => match width {
+                Some((bits, signed)) if bits <= 32 => {
+                    format!("Astra.parse_int({target}, {bits}, {signed})")
                 }
-            }
+                Some((_, _)) => self.reject(
+                    "NS8021",
+                    "parse_int is not supported at this integer width by the Lua backend",
+                ),
+                None => self.reject(
+                    "NS8021",
+                    "parse_int requires a known integer width for the Lua backend",
+                ),
+            },
             "push" => format!(
                 "Astra.push({target}, {})",
                 first.unwrap_or_else(|| "nil".to_owned())
@@ -1308,17 +1301,29 @@ impl<'a> Emitter<'a> {
             "is_ok" => format!("Astra.is_ok({target})"),
             "is_err" => format!("Astra.is_err({target})"),
             "checked_add" | "wrapping_add" => {
-                let helper = if member == "checked_add" { "checked_add" } else { "wrap_add" };
+                let helper = if member == "checked_add" {
+                    "checked_add"
+                } else {
+                    "wrap_add"
+                };
                 let operand = first.unwrap_or_else(|| "0".to_owned());
                 self.arithmetic_helper(helper, width, &target, &operand)
             }
             "checked_sub" | "wrapping_sub" => {
-                let helper = if member == "checked_sub" { "checked_sub" } else { "wrap_sub" };
+                let helper = if member == "checked_sub" {
+                    "checked_sub"
+                } else {
+                    "wrap_sub"
+                };
                 let operand = first.unwrap_or_else(|| "0".to_owned());
                 self.arithmetic_helper(helper, width, &target, &operand)
             }
             "checked_mul" | "wrapping_mul" => {
-                let helper = if member == "checked_mul" { "checked_mul" } else { "wrap_mul" };
+                let helper = if member == "checked_mul" {
+                    "checked_mul"
+                } else {
+                    "wrap_mul"
+                };
                 let operand = first.unwrap_or_else(|| "0".to_owned());
                 self.arithmetic_helper(helper, width, &target, &operand)
             }
@@ -1420,8 +1425,7 @@ impl<'a> Emitter<'a> {
                         if let Some(arguments) = arguments {
                             for (index, inner) in arguments.iter().enumerate() {
                                 let accessed = format!("Astra.index({value}, {index})");
-                                let (inner_bindings, condition) =
-                                    self.pattern(inner, &accessed);
+                                let (inner_bindings, condition) = self.pattern(inner, &accessed);
                                 bindings.extend(inner_bindings);
                                 conditions.push(condition);
                             }
@@ -1735,7 +1739,10 @@ impl<'a> Emitter<'a> {
             }
         }
         out.push_str(&pad(indent));
-        out.push_str(&format!("else\n{}error(\"non-exhaustive match\", 0)\n", pad(indent + 1)));
+        out.push_str(&format!(
+            "else\n{}error(\"non-exhaustive match\", 0)\n",
+            pad(indent + 1)
+        ));
         out.push_str(&pad(indent));
         out.push_str("end\n");
         out
@@ -1878,12 +1885,18 @@ impl<'a> Emitter<'a> {
     fn assignment_statement_value(&mut self, target: &Expr, value: &str, indent: usize) -> String {
         let prefix = pad(indent);
         match &target.kind {
-            ExprKind::Index { target: base, index } => {
+            ExprKind::Index {
+                target: base,
+                index,
+            } => {
                 let base = self.expression(base);
                 let index = self.expression(index);
                 format!("{prefix}Astra.set_index({base}, {index}, {value})\n")
             }
-            ExprKind::Member { target: base, member } => {
+            ExprKind::Member {
+                target: base,
+                member,
+            } => {
                 if member.parse::<usize>().is_ok() {
                     let base = self.expression(base);
                     format!("{prefix}Astra.set_index({base}, {member}, {value})\n")
@@ -1989,7 +2002,11 @@ impl<'a> Emitter<'a> {
                 let rendered_body = self.block(body, indent + 1);
                 self.continue_labels.pop();
                 let header = match &iterable.kind {
-                    ExprKind::Range { start, end, inclusive } => {
+                    ExprKind::Range {
+                        start,
+                        end,
+                        inclusive,
+                    } => {
                         let start = self.expression(start);
                         let end = self.expression(end);
                         let finish = if *inclusive {
@@ -2032,7 +2049,10 @@ impl<'a> Emitter<'a> {
             }
             StmtKind::Scoped(scoped) => {
                 if scoped.annotation.value == "manual" {
-                    self.reject("NS8001", "@memory(manual) is not supported by the Lua backend");
+                    self.reject(
+                        "NS8001",
+                        "@memory(manual) is not supported by the Lua backend",
+                    );
                     return String::new();
                 }
                 let mut out = String::new();
@@ -2213,7 +2233,11 @@ impl<'a> Emitter<'a> {
                 )
             }
             ItemKind::ForeignModule(declaration) => {
-                if declaration.functions.iter().any(|f| !f.error_set.is_empty()) {
+                if declaration
+                    .functions
+                    .iter()
+                    .any(|f| !f.error_set.is_empty())
+                {
                     self.reject(
                         "NS8021",
                         "foreign functions with error effects are not supported by the Lua backend",
@@ -2235,7 +2259,10 @@ impl<'a> Emitter<'a> {
             ItemKind::ScriptBlock(script) => self.script(script),
             ItemKind::ScopedItems(scoped) => {
                 if scoped.annotation.value == "manual" {
-                    self.reject("NS8001", "@memory(manual) is not supported by the Lua backend");
+                    self.reject(
+                        "NS8001",
+                        "@memory(manual) is not supported by the Lua backend",
+                    );
                     return String::new();
                 }
                 let mut out = String::new();

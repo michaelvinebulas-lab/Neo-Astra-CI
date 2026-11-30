@@ -100,10 +100,14 @@ fn module_unchecked(source: &str, policy: IntegerPolicy, _mode: Mode) -> JavaMod
 }
 
 fn error_unchecked(source: &str) -> String {
-    generate(&module_unchecked(source, IntegerPolicy::Wrapping, Mode::Core))
-        .err()
-        .map(|error| format!("{}: {}", error.code, error.message))
-        .expect("emission should fail")
+    generate(&module_unchecked(
+        source,
+        IntegerPolicy::Wrapping,
+        Mode::Core,
+    ))
+    .err()
+    .map(|error| format!("{}: {}", error.code, error.message))
+    .expect("emission should fail")
 }
 
 fn emit(source: &str) -> GeneratedJava {
@@ -371,9 +375,8 @@ fn numeric_literals_are_width_aware_and_compile() {
 
 #[test]
 fn out_of_range_numeric_literals_are_rejected() {
-    let message = error_unchecked(
-        "module app.badnum\npub fn main() -> i32 { let value = 300i8\nreturn 0 }",
-    );
+    let message =
+        error_unchecked("module app.badnum\npub fn main() -> i32 { let value = 300i8\nreturn 0 }");
     assert!(message.contains("NS8021"), "{message}");
     assert!(message.contains("out of range"), "{message}");
     let message = error_unchecked(
@@ -457,7 +460,10 @@ fn expression_helpers_capture_enclosing_locals_and_do_not_wrap_returns() {
     );
     let source = &generated.source;
     // Helpers take the captured `limit` (and the effectful helper's locals).
-    assert!(source.contains("private static Integer") && source.contains("Integer limit"), "{source}");
+    assert!(
+        source.contains("private static Integer") && source.contains("Integer limit"),
+        "{source}"
+    );
     // No helper tail return is wrapped in `ok(...)`.
     assert!(!source.contains("return ok((doubled))"), "{source}");
     let (ok, stderr) = javac_run(&generated);
@@ -614,7 +620,10 @@ fn plain_enum_match_default_throws_assertion_error() {
     );
     let source = &generated.source;
     assert!(source.contains("switch (c)"), "{source}");
-    assert!(source.contains("default -> throw new AssertionError"), "{source}");
+    assert!(
+        source.contains("default -> throw new AssertionError"),
+        "{source}"
+    );
     let (ok, stderr) = javac_run(&generated);
     assert!(ok, "javac rejected generated source:\n{stderr}");
 }
@@ -652,12 +661,16 @@ fn reserved_runtime_names_are_rejected() {
 
 #[test]
 fn main_validation_covers_parameters_and_return_type() {
-    let params = error_unchecked(
-        "module app.mainparams\npub fn main(x: i32) -> i32 { return 0 }",
+    let params = error_unchecked("module app.mainparams\npub fn main(x: i32) -> i32 { return 0 }");
+    assert!(
+        params.contains("NS8021") && params.contains("parameters"),
+        "{params}"
     );
-    assert!(params.contains("NS8021") && params.contains("parameters"), "{params}");
     let result = error_unchecked("module app.mainret\npub fn main() -> str { return \"\" }");
-    assert!(result.contains("NS8021") && result.contains("i32"), "{result}");
+    assert!(
+        result.contains("NS8021") && result.contains("i32"),
+        "{result}"
+    );
 }
 
 #[test]
@@ -667,7 +680,9 @@ fn exported_and_scoped_main_get_entry_point() {
          export default fn main() -> i32 { return 0 }",
     );
     assert!(exported.source.contains("astra_main()"));
-    assert!(exported.source.contains("public static void main(String[] args)"));
+    assert!(exported
+        .source
+        .contains("public static void main(String[] args)"));
     let (ok, stderr) = javac_run(&exported);
     assert!(ok, "javac rejected generated source:\n{stderr}");
 
@@ -703,7 +718,11 @@ fn generic_struct_init_uses_checker_types() {
              return 0\n\
          }",
     );
-    assert!(generated.source.contains("new Box<String>"), "{}", generated.source);
+    assert!(
+        generated.source.contains("new Box<String>"),
+        "{}",
+        generated.source
+    );
     let (ok, stderr) = javac_run(&generated);
     assert!(ok, "javac rejected generated source:\n{stderr}");
 }

@@ -104,15 +104,13 @@ fn ident_hash(name: &str) -> u64 {
 /// two different source names can never collapse to the same Java identifier.
 fn ident(name: &str) -> String {
     let plain = !name.is_empty()
-        && name
-            .char_indices()
-            .all(|(index, ch)| {
-                if index == 0 {
-                    ch.is_ascii_alphabetic() || ch == '_' || ch == '$'
-                } else {
-                    ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'
-                }
-            })
+        && name.char_indices().all(|(index, ch)| {
+            if index == 0 {
+                ch.is_ascii_alphabetic() || ch == '_' || ch == '$'
+            } else {
+                ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'
+            }
+        })
         && !is_java_keyword(name);
     if plain {
         return name.to_owned();
@@ -168,8 +166,8 @@ fn char_literal(ch: char) -> String {
 }
 
 const NUMERIC_SUFFIXES: &[&str] = &[
-    "usize", "isize", "i128", "u128", "i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8",
-    "f64", "f32",
+    "usize", "isize", "i128", "u128", "i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8", "f64",
+    "f32",
 ];
 
 /// Mirrors the lexer: consume the full number body, then look for exactly one
@@ -202,7 +200,9 @@ fn split_numeric_suffix(text: &str) -> (&str, Option<&str>) {
                 cursor += 1;
             }
             if cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-                while cursor < bytes.len() && (bytes[cursor].is_ascii_digit() || bytes[cursor] == b'_') {
+                while cursor < bytes.len()
+                    && (bytes[cursor].is_ascii_digit() || bytes[cursor] == b'_')
+                {
                     cursor += 1;
                 }
                 index = cursor;
@@ -290,7 +290,10 @@ fn tuple_ctor(parts: &[String]) -> Result<String, BackendError> {
         0 => Ok("AstraUnit.INSTANCE".to_owned()),
         1 => Ok(format!("new AstraTuple1<{}>", parts[0])),
         2 => Ok(format!("new AstraTuple2<{}, {}>", parts[0], parts[1])),
-        3 => Ok(format!("new AstraTuple3<{}, {}, {}>", parts[0], parts[1], parts[2])),
+        3 => Ok(format!(
+            "new AstraTuple3<{}, {}, {}>",
+            parts[0], parts[1], parts[2]
+        )),
         4 => Ok(format!(
             "new AstraTuple4<{}, {}, {}, {}>",
             parts[0], parts[1], parts[2], parts[3]
@@ -717,8 +720,7 @@ impl<'a> Emitter<'a> {
         if floating || ty.is_float() {
             return match raw.parse::<f64>() {
                 Ok(value)
-                    if value.is_finite()
-                        && (ty != Sem::F32 || value.abs() <= f32::MAX as f64) =>
+                    if value.is_finite() && (ty != Sem::F32 || value.abs() <= f32::MAX as f64) =>
                 {
                     if ty == Sem::F32 {
                         format!("{raw}f")
@@ -732,14 +734,14 @@ impl<'a> Emitter<'a> {
                 ),
             };
         }
-        let (radix, digits) = if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X"))
-        {
-            (16u32, hex)
-        } else if let Some(binary) = raw.strip_prefix("0b").or_else(|| raw.strip_prefix("0B")) {
-            (2u32, binary)
-        } else {
-            (10u32, raw.as_str())
-        };
+        let (radix, digits) =
+            if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+                (16u32, hex)
+            } else if let Some(binary) = raw.strip_prefix("0b").or_else(|| raw.strip_prefix("0B")) {
+                (2u32, binary)
+            } else {
+                (10u32, raw.as_str())
+            };
         let Ok(value) = u128::from_str_radix(digits, radix) else {
             return self.reject(
                 "NS8021",
@@ -1326,7 +1328,9 @@ impl<'a> Emitter<'a> {
                 body.push_str(";\n");
             }
             if !tests.iter().any(|test| test.catch_all) {
-                body.push_str("    default -> throw new AssertionError(\"non-exhaustive match\");\n");
+                body.push_str(
+                    "    default -> throw new AssertionError(\"non-exhaustive match\");\n",
+                );
             }
             body.push('}');
             return format!("({body})");
@@ -1523,9 +1527,7 @@ impl<'a> Emitter<'a> {
                         ident(variant)
                     };
                     MatchTest {
-                        condition: format!(
-                            "java.util.Objects.equals(({scrutinee}), {label})"
-                        ),
+                        condition: format!("java.util.Objects.equals(({scrutinee}), {label})"),
                         bindings: HashMap::new(),
                         switch_label: Some(label),
                         catch_all: false,
@@ -1642,7 +1644,10 @@ impl<'a> Emitter<'a> {
                 | Some(Sem::Slice(_))
                 | Some(Sem::FixedArray(_, _))
                 | Some(Sem::Map(_, _)) => format!("({target}).isEmpty()"),
-                _ => self.reject("NS8021", "is_empty requires a string, bytes, array, or map receiver"),
+                _ => self.reject(
+                    "NS8021",
+                    "is_empty requires a string, bytes, array, or map receiver",
+                ),
             },
             "byte_at" => {
                 if args.len() != 1 {

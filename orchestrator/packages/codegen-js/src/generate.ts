@@ -34,12 +34,13 @@ import {
   typeTag,
   variantOf,
 } from "./ir.js";
-import { FreshNames, IDENTIFIER, jsName } from "./names.js";
+import { FreshNames, IDENTIFIER, jsName, jsTypeName } from "./names.js";
 
 export {
   FreshNames,
   IDENTIFIER,
   jsName,
+  jsTypeName,
   isSafeJsIdentifier,
   encodeJsName,
 } from "./names.js";
@@ -1890,7 +1891,7 @@ class JavaScriptGenerator {
             ? this.astType(data.return_type ?? { kind: "Unit", span: item.span }, item.span)
             : taggedResultType(
                 this.astType(data.return_type ?? { kind: "Unit", span: item.span }, item.span),
-                data.error_set.map((error) => jsName(error.segments[error.segments.length - 1] ?? "unknown")).join(" | "),
+                data.error_set.map((error) => jsTypeName(error.segments[error.segments.length - 1] ?? "unknown")).join(" | "),
               );
         lines.push(
           `declare function ${jsName(data.name)}${typeParameters}(${parameters}): ${returnType};`,
@@ -2000,7 +2001,7 @@ class JavaScriptGenerator {
       ? taggedResultType(
           this.astType(declaration.return_type ?? null, span),
           (declaration.error_set ?? [])
-            .map((error) => jsName(error.segments[error.segments.length - 1] ?? "unknown"))
+            .map((error) => jsTypeName(error.segments[error.segments.length - 1] ?? "unknown"))
             .join(" | "),
         )
       : this.astType(declaration.return_type ?? null, span);
@@ -2390,7 +2391,7 @@ class JavaScriptGenerator {
     const returnAnnotation = fallible
       ? taggedResultType(
           this.astType(returnType ?? null, exported.span),
-          jsName(scriptErrorTypeName(exported.error_set[0])),
+          jsTypeName(scriptErrorTypeName(exported.error_set[0])),
         )
       : this.astType(returnType ?? null, exported.span);
     const typedSignature = this.isTs
@@ -2473,7 +2474,7 @@ class JavaScriptGenerator {
               : typeof firstError === "string"
                 ? [firstError]
                 : ["FfiError"];
-          const errorName = jsName(String(errorSegments[errorSegments.length - 1] ?? "FfiError"));
+          const errorName = jsTypeName(String(errorSegments[errorSegments.length - 1] ?? "FfiError"));
           this.foreignErrors.set(key, errorName);
         }
       }
@@ -4561,8 +4562,8 @@ function astTypeToTs(
           return "unknown";
         default:
           return argumentsText.length === 0
-            ? jsName(name)
-            : `${jsName(name)}<${argumentsText.join(", ")}>`;
+            ? jsTypeName(name)
+            : `${jsTypeName(name)}<${argumentsText.join(", ")}>`;
       }
     }
     default:
@@ -4701,11 +4702,11 @@ function semanticTypeToTs(
         return `AstraTask<${argumentsText[0]}>`;
       }
       return argumentsText.length === 0
-        ? jsName(name)
-        : `${jsName(name)}<${argumentsText.join(", ")}>`;
+        ? jsTypeName(name)
+        : `${jsTypeName(name)}<${argumentsText.join(", ")}>`;
     }
     case "Generic":
-      return jsName(payload as string);
+      return jsTypeName(payload as string);
     default:
       return "unknown";
   }

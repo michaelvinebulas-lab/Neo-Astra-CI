@@ -19,4 +19,5 @@ export {
   encodeJsName,
   isSafeJsIdentifier,
   jsName,
+  jsTypeName,
 } from "./names.js";

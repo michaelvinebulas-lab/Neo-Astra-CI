@@ -44,10 +44,7 @@ pub fn doctor_rust<P: Probe>(
     if let Some(pinned) = pinned_toolchain
         && !pinned.is_empty()
     {
-        candidates.push((
-            "pin:rustup",
-            format!("rustc +{pinned}"),
-        ));
+        candidates.push(("pin:rustup", format!("rustc +{pinned}")));
     }
     candidates.push(("path:rustc", "rustc".to_owned()));
 
@@ -88,7 +85,10 @@ pub fn doctor_rust<P: Probe>(
             } else {
                 output.stdout
             };
-            format!("{command} rejected: {}", reason.lines().next().unwrap_or_default())
+            format!(
+                "{command} rejected: {}",
+                reason.lines().next().unwrap_or_default()
+            )
         };
         attempts.push(Attempt {
             rung: rung.to_owned(),

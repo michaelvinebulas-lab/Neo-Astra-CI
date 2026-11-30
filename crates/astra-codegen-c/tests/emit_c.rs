@@ -3839,9 +3839,10 @@ fn calculate(x: i32, y: i32) -> i32 {
     let (filename, content) = &generated.script_sources[0];
     assert_eq!(filename, "script_test_script_cpp_native_calc.cpp");
     assert!(content.contains("extern \"C\""));
-    assert!(content.contains(
-        "int32_t ns_test_script_cpp_script_native_calc_add(int32_t a, int32_t b);"
-    ));
+    assert!(
+        content
+            .contains("int32_t ns_test_script_cpp_script_native_calc_add(int32_t a, int32_t b);")
+    );
     assert_clang_ok(&generated.source);
 }
 

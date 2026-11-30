@@ -1000,8 +1000,6 @@ CompilerClient.prototype.compileProject = function (
   return parseProjectCompileResponse(result);
 };
 
-};
-
 /** Augment `CompilerClient` to include `compileProject`. */
 export interface CompilerClient {
   /**

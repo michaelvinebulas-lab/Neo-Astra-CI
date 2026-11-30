@@ -518,9 +518,7 @@ fn check_export_as_uniqueness(items: &[ast::Item]) -> Result<(), BackendError> {
 }
 
 /// Validates `@export_as` uniqueness across a whole project artifact.
-fn check_project_export_as_uniqueness(
-    entries: &[crate::ProjectEntry],
-) -> Result<(), BackendError> {
+fn check_project_export_as_uniqueness(entries: &[crate::ProjectEntry]) -> Result<(), BackendError> {
     let mut seen: HashMap<String, String> = HashMap::new();
     for entry in entries {
         let mut symbols = Vec::new();
@@ -1049,10 +1047,9 @@ impl<'a> Emitter<'a> {
                             .collect();
                         let symbol = spec.symbol.clone();
                         if symbol.is_empty() {
-                            self.tcx.rejects.push(reject(
-                                "NS8031",
-                                "@export_as symbol must not be empty",
-                            ));
+                            self.tcx
+                                .rejects
+                                .push(reject("NS8031", "@export_as symbol must not be empty"));
                             continue;
                         }
                         if self.instantiations.contains_key(&symbol) {
@@ -2857,9 +2854,7 @@ impl<'a> Emitter<'a> {
                     // A C hex escape consumes all following hex digits. Split
                     // the literal exactly where an ASCII hex digit follows a
                     // `\xHH` escape so the byte sequence is preserved.
-                    if prev_hex
-                        && matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')
-                    {
+                    if prev_hex && matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F') {
                         bytes.push_str("\"\" ");
                     }
                     bytes.push(b as char);
@@ -3069,7 +3064,10 @@ impl<'a> Emitter<'a> {
             BinaryOp::Remainder => "%",
             _ => unreachable!(),
         };
-        if matches!(op, BinaryOp::Divide | BinaryOp::DivideWrap | BinaryOp::Remainder) {
+        if matches!(
+            op,
+            BinaryOp::Divide | BinaryOp::DivideWrap | BinaryOp::Remainder
+        ) {
             // C leaves `MIN / -1` and `MIN % -1` undefined for signed types
             // (x86 `idiv` traps). Under the wrapping policy, route them
             // through runtime helpers that return MIN and 0 respectively.
@@ -3476,10 +3474,7 @@ impl<'a> Emitter<'a> {
                                     }
                                     let call_ty = self.type_of(e).cloned().unwrap_or(Type::Unit);
                                     if matches!(call_ty, Type::Unit) {
-                                        let _ = writeln!(
-                                            self.pre,
-                                            "    {script_symbol}({arg_c});"
-                                        );
+                                        let _ = writeln!(self.pre, "    {script_symbol}({arg_c});");
                                         let _ = writeln!(
                                             self.pre,
                                             "    astra_gc_scope_exit({scope_var});"

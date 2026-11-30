@@ -253,11 +253,16 @@ mod tests {
             Some("sha256:abc123")
         );
         assert!(!resolution.descriptor.lifecycle_scripts);
-        assert_eq!(format_package_id(&resolution.descriptor.id), "cargo:demo@1.2.3");
-        assert!(resolution
-            .descriptor
-            .resolved
-            .as_deref()
-            .is_some_and(|url| url.ends_with("/demo-1.2.3.crate")));
+        assert_eq!(
+            format_package_id(&resolution.descriptor.id),
+            "cargo:demo@1.2.3"
+        );
+        assert!(
+            resolution
+                .descriptor
+                .resolved
+                .as_deref()
+                .is_some_and(|url| url.ends_with("/demo-1.2.3.crate"))
+        );
     }
 }

@@ -118,6 +118,15 @@ export function jsName(name: string): string {
 }
 
 /**
+ * Renders a *type* name in a TypeScript annotation. Runtime-declared nominal
+ * types are already identifiers in the embedded prelude, so they must stay
+ * verbatim even though `jsName` encodes them to protect value bindings.
+ */
+export function jsTypeName(name: string): string {
+  return IDENTIFIER.test(name) && RUNTIME_RESERVED.has(name) ? name : jsName(name);
+}
+
+/**
  * Allocates fresh bindings with collision-free numeric suffixes.
  *
  * Used for names the generator invents (script import aliases, temporaries)

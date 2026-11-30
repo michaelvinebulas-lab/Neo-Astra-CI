@@ -19,8 +19,8 @@ use astra_core::type_surface::{ProjectModule, check_module_graph};
 fn checked_module(source: &str, mode: Mode) -> CModule {
     let module = parse(source).expect("parse failed");
     let resolved = resolve_module(&module).expect("resolve failed");
-    let checked = check_resolved(&module, &resolved, CheckOptions::new(mode))
-        .expect("type check failed");
+    let checked =
+        check_resolved(&module, &resolved, CheckOptions::new(mode)).expect("type check failed");
     CModule {
         name: checked.module.name.clone(),
         ast: module,
@@ -155,11 +155,8 @@ fn gcc_run(source: &str) -> Option<Result<(String, i32), String>> {
 
 #[test]
 fn module_key_with_spaces_is_sanitized_in_symbols_and_headers() {
-    let generated = project_modules(&[(
-        "my module.ns",
-        "pub fn ping() -> i32 { return 7 }\n",
-    )])
-    .expect("project emission");
+    let generated = project_modules(&[("my module.ns", "pub fn ping() -> i32 { return 7 }\n")])
+        .expect("project emission");
     let source = &generated[0].source;
     let header = generated[0].header.as_deref().expect("header");
     assert!(
@@ -235,7 +232,10 @@ fn cross_module_generic_namespace_call_is_rejected_with_ns8026() {
 #[test]
 fn cross_module_ordinary_call_still_emits_dependency_symbol() {
     let modules = &[
-        ("lib", "pub fn add(a: i32, b: i32) -> i32 { return a + b }\n"),
+        (
+            "lib",
+            "pub fn add(a: i32, b: i32) -> i32 { return a + b }\n",
+        ),
         (
             "app/main",
             "import { add } from \"lib\"\npub fn main() -> i32 { return add(1, 2) }\n",
@@ -320,14 +320,8 @@ fn script_artifacts_do_not_collide_across_modules() {
 }
 "#;
     let entries = vec![
-        (
-            "one.ns",
-            script.replace("SHIM", "ns_one_script_math_mul"),
-        ),
-        (
-            "two.ns",
-            script.replace("SHIM", "ns_two_script_math_mul"),
-        ),
+        ("one.ns", script.replace("SHIM", "ns_one_script_math_mul")),
+        ("two.ns", script.replace("SHIM", "ns_two_script_math_mul")),
     ]
     .into_iter()
     .map(|(key, source)| ProjectEntry {
@@ -343,7 +337,10 @@ fn script_artifacts_do_not_collide_across_modules() {
         let (filename, script) = &out.script_sources[0];
         filenames.push(filename.clone());
         assert!(
-            script.contains(&format!("ns_{}_script_math_mul", filename.split('_').nth(1).unwrap())),
+            script.contains(&format!(
+                "ns_{}_script_math_mul",
+                filename.split('_').nth(1).unwrap()
+            )),
             "script symbol not qualified in {filename}:\n{script}"
         );
     }

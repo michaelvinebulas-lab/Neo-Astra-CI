@@ -91,7 +91,10 @@ Tier-1 release checks because those toolchains are not installed here.
   name boundary, validated literal payloads, collision-free script aliases,
   `ASTRA_TSC_BIN` version checks, stable `NS9002` for unknown editions, and a
   Worker-based playground runner with nonce filtering, external termination,
-  capability stripping, and incremental output caps.
+  capability stripping, and incremental output caps. Runtime-declared nominal
+  error types keep their prelude names in TypeScript annotations while value
+  bindings still use the injective encoding. `npm test` passes 248/248 with
+  the installed TypeScript toolchain.
 - **Integration:** the compiler API and CLI now accept explicit
   `wasm-web`/`wasm-wasi` and `mc-x86_64`/`mc-aarch64` targets instead of
   inferring them from capability mode or hardcoding x86-64; fatal native build

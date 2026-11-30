@@ -31,8 +31,18 @@ fn compile_fixture_to_rust() -> (String, String) {
     let mut manifest = None;
     for artifact in &response.artifacts {
         match artifact.get("type").and_then(|value| value.as_str()) {
-            Some("rust-source") => rust_source = artifact.get("content").and_then(|v| v.as_str()).map(str::to_owned),
-            Some("rust-manifest") => manifest = artifact.get("content").and_then(|v| v.as_str()).map(str::to_owned),
+            Some("rust-source") => {
+                rust_source = artifact
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+            }
+            Some("rust-manifest") => {
+                manifest = artifact
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+            }
             _ => {}
         }
     }

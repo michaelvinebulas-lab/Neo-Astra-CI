@@ -3,9 +3,9 @@
 //! No Lua toolchain is required: these tests check emitted source structure,
 //! rejection codes, and determinism only.
 
-use astra_codegen_lua::{BackendError, GeneratedLua, IntegerPolicy, LuaModule, TARGET, generate};
+use astra_codegen_lua::{generate, BackendError, GeneratedLua, IntegerPolicy, LuaModule, TARGET};
 use astra_core::edition::Edition;
-use astra_core::parser::{ParseOptions, parse, parse_with_options};
+use astra_core::parser::{parse, parse_with_options, ParseOptions};
 use astra_core::span::Span;
 
 fn module_from_ast(ast: astra_core::ast::Module, integer_policy: IntegerPolicy) -> LuaModule {
@@ -32,8 +32,7 @@ fn module_with_edition(source: &str, edition: Edition) -> LuaModule {
 }
 
 fn emit(source: &str) -> GeneratedLua {
-    generate(&module_with_policy(source, IntegerPolicy::Wrapping))
-        .expect("emission should succeed")
+    generate(&module_with_policy(source, IntegerPolicy::Wrapping)).expect("emission should succeed")
 }
 
 fn reject(source: &str) -> BackendError {
@@ -132,13 +131,19 @@ pub fn main() -> i32 {
 "#,
     );
     let source = generated.source;
-    assert!(source.contains("local p = Astra.struct_init(Profile, {"), "{source}");
+    assert!(
+        source.contains("local p = Astra.struct_init(Profile, {"),
+        "{source}"
+    );
     assert!(source.contains("(p).age = ((p).age + 1)"), "{source}");
     assert!(source.contains("not (true)"), "{source}");
     assert!(source.contains("Astra.set_index(xs, 0, 5)"), "{source}");
     assert!(source.contains("Astra.index(xs, 0)"), "{source}");
     assert!(source.contains("(p).name"), "{source}");
-    assert!(source.contains("Astra.struct(\"Profile\", { \"name\", \"age\" })"), "{source}");
+    assert!(
+        source.contains("Astra.struct(\"Profile\", { \"name\", \"age\" })"),
+        "{source}"
+    );
 }
 
 #[test]
@@ -171,7 +176,10 @@ pub fn main() -> i32 {
     assert!(source.contains("Astra.map_get(scores"), "{source}");
     assert!(source.contains("Astra.unwrap("), "{source}");
     assert!(source.contains("Astra.struct(\"Profile\""), "{source}");
-    assert!(source.contains("Astra.variant(\"Status\", \"Active\""), "{source}");
+    assert!(
+        source.contains("Astra.variant(\"Status\", \"Active\""),
+        "{source}"
+    );
     assert!(source.contains("Astra.some(1)"), "{source}");
     assert!(source.contains("Astra.ok(2)"), "{source}");
     assert!(source.contains("Astra.err(\"bad\")"), "{source}");
@@ -242,7 +250,10 @@ fn foreign_modules_emit_require_namespace() {
          pub fn main() -> i32 { println(host.add(1, 2)); return 0 }",
     )
     .source;
-    assert!(source.contains("local host = require(\"host\")"), "{source}");
+    assert!(
+        source.contains("local host = require(\"host\")"),
+        "{source}"
+    );
     assert!(source.contains("host.add(1, 2)"), "{source}");
 }
 
@@ -258,7 +269,8 @@ fn policies_and_manual_memory_are_rejected_with_ns8001() {
         assert!(error.message.contains("use 'wrapping'"), "{error:?}");
     }
 
-    let mut module = module_with_policy("pub fn main() -> i32 { return 0 }", IntegerPolicy::Wrapping);
+    let mut module =
+        module_with_policy("pub fn main() -> i32 { return 0 }", IntegerPolicy::Wrapping);
     module.manual_memory_scopes.push(Span::new(0, 1));
     let error = generate(&module).expect_err("manual memory should be rejected");
     assert_eq!(error.code, "NS8001");
@@ -273,7 +285,10 @@ fn policies_and_manual_memory_are_rejected_with_ns8001() {
 #[test]
 fn unsupported_surfaces_are_rejected_with_ns8021() {
     let cases = [
-        ("import std.io\npub fn main() -> i32 { return 0 }", "imports"),
+        (
+            "import std.io\npub fn main() -> i32 { return 0 }",
+            "imports",
+        ),
         (
             "{@script:js as helper;\n\
                  @mode(core)\n\
@@ -294,7 +309,10 @@ fn unsupported_surfaces_are_rejected_with_ns8021() {
         let error = reject(source);
         assert_eq!(error.code, "NS8021", "{source}: {error:?}");
         assert!(
-            error.message.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()),
+            error
+                .message
+                .to_ascii_lowercase()
+                .contains(&needle.to_ascii_lowercase()),
             "{source}: {error:?}"
         );
     }
@@ -304,11 +322,17 @@ fn unsupported_surfaces_are_rejected_with_ns8021() {
 fn function_types_and_multiple_errors_are_rejected_with_ns8001() {
     let function_type = reject("fn f(x: fn(i32) -> i32) {}");
     assert_eq!(function_type.code, "NS8001");
-    assert!(function_type.message.contains("function types"), "{function_type:?}");
+    assert!(
+        function_type.message.contains("function types"),
+        "{function_type:?}"
+    );
 
     let multiple_errors = reject("fn f() -> i32 ! A | B | C {}");
     assert_eq!(multiple_errors.code, "NS8001");
-    assert!(multiple_errors.message.contains("multiple error"), "{multiple_errors:?}");
+    assert!(
+        multiple_errors.message.contains("multiple error"),
+        "{multiple_errors:?}"
+    );
 }
 
 #[test]
@@ -336,7 +360,10 @@ fn statement_position_if_is_a_real_statement() {
          return pick(1) }",
     )
     .source;
-    assert!(source.contains("if ((x > 0)) then\n        return 1"), "{source}");
+    assert!(
+        source.contains("if ((x > 0)) then\n        return 1"),
+        "{source}"
+    );
     assert!(source.contains("else\n        return 2"), "{source}");
     assert!(
         !source.contains("(function()\n    if ((x > 0))"),
@@ -383,10 +410,7 @@ fn statement_position_match_and_block_are_real_statements() {
 fn control_transfer_crossing_an_iife_boundary_is_rejected() {
     let error = reject("fn f() -> i32 { let x = (if true { return 1 } else { 2 }) + 1\nreturn x }");
     assert_eq!(error.code, "NS8021", "{error:?}");
-    assert!(
-        error.message.contains("function boundary"),
-        "{error:?}"
-    );
+    assert!(error.message.contains("function boundary"), "{error:?}");
 
     let error = reject("fn f() -> i32 { println(if true { break } else { 2 })\nreturn 0 }");
     assert_eq!(error.code, "NS8021", "{error:?}");
@@ -397,8 +421,12 @@ fn control_transfer_crossing_an_iife_boundary_is_rejected() {
 
 #[test]
 fn error_effects_use_tagged_ok_and_reject_propagation() {
-    let source = emit("fn f() -> i32 ! Error { return 1 }\npub fn main() -> i32 { return 0 }").source;
-    assert!(source.contains("local function f() -- errors: Error"), "{source}");
+    let source =
+        emit("fn f() -> i32 ! Error { return 1 }\npub fn main() -> i32 { return 0 }").source;
+    assert!(
+        source.contains("local function f() -- errors: Error"),
+        "{source}"
+    );
     assert!(source.contains("return Astra.ok(1)"), "{source}");
 
     let error = reject("fn f() -> i32 ! Error { let x = g()!\nreturn x }");
@@ -409,7 +437,8 @@ fn error_effects_use_tagged_ok_and_reject_propagation() {
         "no invisible exception path may remain: {source}"
     );
 
-    let error = reject("foreign module host { fn f() -> i32 ! Error }\npub fn main() -> i32 { return 0 }");
+    let error =
+        reject("foreign module host { fn f() -> i32 ! Error }\npub fn main() -> i32 { return 0 }");
     assert_eq!(error.code, "NS8021", "{error:?}");
 }
 
@@ -427,10 +456,7 @@ fn checked_and_wrapping_arithmetic_use_tagged_width_aware_helpers() {
         source.contains("Astra.checked_add(x, 100, 8, true)"),
         "{source}"
     );
-    assert!(
-        source.contains("Astra.wrap_mul(x, 3, 8, true)"),
-        "{source}"
-    );
+    assert!(source.contains("Astra.wrap_mul(x, 3, 8, true)"), "{source}");
     assert!(
         source.contains("Astra.checked_sub(c, 1, 16, false)"),
         "{source}"
@@ -463,7 +489,10 @@ fn payload_patterns_are_combined_into_arm_conditions() {
         source.contains("Astra.is_some(__astra_match_2) and __astra_match_2.__astra_value == 3"),
         "{source}"
     );
-    assert!(source.contains("Astra.is_none(__astra_match_2)"), "{source}");
+    assert!(
+        source.contains("Astra.is_none(__astra_match_2)"),
+        "{source}"
+    );
     assert!(
         !source.contains("local None ="),
         "None patterns must not bind an identifier: {source}"
@@ -508,7 +537,10 @@ fn parse_int_is_width_aware_and_rejects_without_width() {
     let error = reject("fn f() -> i32 { let x = \"12\".parse_int()\nreturn 0 }");
     assert_eq!(error.code, "NS8021", "{error:?}");
     let runtime = emit("fn f() {}").source;
-    assert!(runtime.contains("not text:match(\"^[%+%-]?%d+$\")"), "{runtime}");
+    assert!(
+        runtime.contains("not text:match(\"^[%+%-]?%d+$\")"),
+        "{runtime}"
+    );
     assert!(runtime.contains("astra_limits(bits, signed)"), "{runtime}");
 }
 
@@ -525,7 +557,10 @@ fn map_iteration_uses_logical_keys() {
     );
     assert!(!source.contains("pairs(m)"), "{source}");
     let runtime = emit("fn f() {}").source;
-    assert!(runtime.contains("function Astra.map_entries(map)"), "{runtime}");
+    assert!(
+        runtime.contains("function Astra.map_entries(map)"),
+        "{runtime}"
+    );
     assert!(
         runtime.contains("value.__astra_values[Astra.key(key)]"),
         "{runtime}"
@@ -550,10 +585,7 @@ fn assignment_expression_evaluates_rhs_once() {
         "the RHS must be emitted exactly once: {source}"
     );
     assert!(source.contains("local __astra_tmp_"), "{source}");
-    assert!(
-        source.contains("return __astra_tmp_"),
-        "{source}"
-    );
+    assert!(source.contains("return __astra_tmp_"), "{source}");
 }
 
 #[test]
@@ -591,10 +623,7 @@ fn struct_field_spelling_is_consistent_and_tuple_structs_construct() {
         source.contains("Astra.struct(\"S\", { \"end_\", \"end__2\" })"),
         "{source}"
     );
-    assert!(
-        source.contains("end_ = 1, end__2 = 2"),
-        "{source}"
-    );
+    assert!(source.contains("end_ = 1, end__2 = 2"), "{source}");
     assert!(
         source.contains("(s).end_ = ((s).end_ + (s).end__2)"),
         "{source}"
@@ -622,10 +651,16 @@ fn control_characters_are_escaped_as_utf8() {
 
 #[test]
 fn module_header_and_toml_string_are_sanitized() {
-    let mut module = module_with_policy("pub fn main() -> i32 { return 0 }", IntegerPolicy::Wrapping);
+    let mut module =
+        module_with_policy("pub fn main() -> i32 { return 0 }", IntegerPolicy::Wrapping);
     module.name = "evil\n-- injected\u{1}".to_owned();
     let generated = generate(&module).expect("emission should succeed");
-    let header = generated.source.lines().take(3).collect::<Vec<_>>().join("\n");
+    let header = generated
+        .source
+        .lines()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("\n");
     assert_eq!(header.lines().count(), 3, "{header}");
     assert!(header.contains("-- module: evil_--_injected_"), "{header}");
     assert_eq!(
@@ -662,25 +697,19 @@ fn let_type_annotations_are_visited() {
 #[test]
 fn bare_expression_arms_do_not_emit_invalid_lua_statements() {
     let source = emit("fn f(x: i32) -> i32 { match x { 1 => 10 _ => 20 }\nreturn 0 }").source;
-    assert!(
-        source.contains("local __astra_discard_2 = 10"),
-        "{source}"
-    );
-    assert!(
-        source.contains("local __astra_discard_3 = 20"),
-        "{source}"
-    );
+    assert!(source.contains("local __astra_discard_2 = 10"), "{source}");
+    assert!(source.contains("local __astra_discard_3 = 20"), "{source}");
 
     let source = emit("fn f() -> i32 { 1\nreturn 0 }").source;
-    assert!(
-        source.contains("local __astra_discard_1 = 1"),
-        "{source}"
-    );
+    assert!(source.contains("local __astra_discard_1 = 1"), "{source}");
 }
 
 #[test]
 fn edition_02_question_propagation_is_rejected() {
-    let module = module_with_edition("fn f(x: i32) -> i32 { let y = x?\nreturn y }", Edition::V0_2);
+    let module = module_with_edition(
+        "fn f(x: i32) -> i32 { let y = x?\nreturn y }",
+        Edition::V0_2,
+    );
     let error = generate(&module).expect_err("propagation should be rejected");
     assert_eq!(error.code, "NS8021", "{error:?}");
     assert!(error.message.contains("Astra.ok/Astra.err"), "{error:?}");

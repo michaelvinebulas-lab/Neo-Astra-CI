@@ -1917,7 +1917,7 @@ test("astra build --target native links an inline @script:c block", (t) => {
         "    }",
         "",
         "    @impl",
-        "    int32_t mul(int32_t a, int32_t b) {",
+        "    int32_t ns_demo_main_script_math_mul(int32_t a, int32_t b) {",
         "        return a * b;",
         "    }",
         "@end",
@@ -1948,7 +1948,7 @@ test("astra build --target native links an inline @script:c block", (t) => {
     );
     assert.ok(existsSync(exePath), `expected ${exePath} to exist`);
     assert.ok(
-      existsSync(join(project, "dist", "native", "script_math.c")),
+      existsSync(join(project, "dist", "native", "script_demo_main_math.c")),
       "expected the script translation unit to be written",
     );
 
@@ -2025,12 +2025,12 @@ test("astra build --target native roots managed args across a @script:c call", (
         "    }",
         "",
         "    @impl",
-        "    int32_t first(NS_Array xs) {",
+        "    int32_t ns_demo_main_script_math_first(NS_Array xs) {",
         "        astra_gc_collect();",
         "        const int32_t* p = (const int32_t*)xs.data;",
         "        return xs.len > 0 ? p[0] : -1;",
         "    }",
-        "    size_t root_count(void) {",
+        "    size_t ns_demo_main_script_math_root_count(void) {",
         "        return astra_gc_root_count();",
         "    }",
         "@end",
