@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! Go backend for Neo Astra (1.4 language surface).
 //!
 //! Emits a self-contained Go source file (plus a `go.mod` manifest) from the

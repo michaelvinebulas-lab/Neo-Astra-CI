@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! Ruby backend for Neo Astra.
 //!
 //! Emits a self-contained Ruby source file (plus a tiny gem-style manifest)

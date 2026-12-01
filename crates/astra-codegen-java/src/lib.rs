@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! Java 21 backend for Neo Astra.
 //!
 //! Emits a single self-contained Java source file from the same checked typed

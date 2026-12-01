@@ -1316,6 +1316,35 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|_| ".".to_owned());
 
+    if !matches!(target.as_str(), "c" | "native" | "rust") {
+        if json {
+            #[derive(serde::Serialize)]
+            struct DoctorFailure {
+                ok: bool,
+                error: ReportedDiagnostic,
+            }
+            let failure = DoctorFailure {
+                ok: false,
+                error: reported_json(
+                    "NS8001",
+                    "error",
+                    &format!("Target '{}' is not supported by astra doctor.", target),
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&failure).unwrap_or_default()
+            );
+        } else {
+            eprintln!("astra-native: target '{target}' is not supported by astra doctor.");
+        }
+        return ExitCode::FAILURE;
+    }
+
     if target == "rust" {
         let result = astra_toolchain::rust::doctor_rust(
             &astra_toolchain::doctor::SystemProbe,

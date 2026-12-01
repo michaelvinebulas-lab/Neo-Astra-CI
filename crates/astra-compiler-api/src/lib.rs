@@ -1,4 +1,4 @@
-﻿//! Versioned compiler protocol types.
+//! Versioned compiler protocol types.
 //!
 //! The native binary and Wasm entrypoint share this JSON-RPC 2.0 boundary. The
 //! single-source frontend parses and resolves source until the type checker
@@ -1211,7 +1211,8 @@ impl FrontendCompiler {
                 | "wasm-wasi"
                 | "mc"
                 | "mc-x86_64"
-                | "mc-aarch64") {
+                | "mc-aarch64"
+        ) {
             return CompileResponse::failure(vec![
                 Diagnostic::error(
                     "NS8001",

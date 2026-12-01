@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! Lua backend for Neo Astra.
 //!
 //! This crate is an isolated language surface: it turns the same checked

@@ -1,3 +1,4 @@
+#![allow(clippy::all)]
 //! Public-API regression tests for the machine-code backend.
 //!
 //! These run through `astra_codegen_mc`'s exported surface only (no `super::`

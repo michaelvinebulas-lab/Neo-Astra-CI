@@ -216,7 +216,10 @@ Within `NS`, the second digit is the phase:
 | `NS8031` | Duplicate script export symbol or `@export_as` symbol across the artifact |
 | `NS8099` | `Never` appears as a stored type, which the C backend cannot emit |
 
-Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8032`–`NS8098`.
+| `NS8006` | Rust toolchain resolution failure (target `rust`) |
+| `NS8100` | Machine-code backend unsupported construct in the current slice |
+
+Unallocated: `NS8005`, `NS8007`-`NS8010`, `NS8013`-`NS8016`, `NS8023`, `NS8032`-`NS8098`, `NS8101`-`NS8199`.
 
 ---
 
