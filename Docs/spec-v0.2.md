@@ -573,6 +573,12 @@ Type/effect diagnostics used by the closed decisions:
 | `NS4017` | Invalid pattern, arity, or error-member pattern |
 | `NS4018` | Invalid type argument or arity (including wildcard arguments) |
 
+Project target diagnostics:
+
+| Code | Meaning |
+|---|---|
+| `NS5008` | Mode is not supported by the selected target (SUITE-01 target/mode matrix) |
+
 The untracked `Docs/error-code-ledger.md` is a reference snapshot. These
 reservations live here and in the implementation when Phase 3 starts; Phase 0
 does not rewrite the ledger.

@@ -13,6 +13,7 @@ use astra_core::edition::Edition;
 use astra_core::formatter::{FormatOptions, format_source_with_options};
 use astra_core::mode::Mode;
 use astra_core::parser::{ParseOptions, parse_with_options};
+use astra_core::target_capabilities::target_supports_mode;
 use astra_manifest::{
     BuildManifest, CoreManifest, format_build_json, format_build_toml, format_core_json,
     format_core_toml, parse_build_json, parse_build_toml, parse_core_json, parse_core_toml,
@@ -1731,6 +1732,20 @@ fn load_project_entry(dir: &str, json: bool) -> Result<(String, String, Edition)
     Ok((entry, text, edition))
 }
 
+fn apply_target_mode(inference: &mut ModeInference, explicit: Option<Mode>, target: &str) {
+    let selected = explicit.unwrap_or_else(|| inference.resolved_mode());
+    if !target_supports_mode(target, selected) {
+        inference.diagnostics.push(Diagnostic::error(
+            "NS5008",
+            format!(
+                "Mode '{}' is not supported by target '{}'.",
+                selected.as_str(),
+                target
+            ),
+        ));
+    }
+}
+
 fn apply_explicit_mode(inference: &mut ModeInference, explicit: Option<Mode>) {
     if let Some(mode) = explicit {
         inference.explicit_mode = Some(mode);
@@ -1900,7 +1915,7 @@ fn cmd_ast(args: &[String]) -> ExitCode {
 }
 
 // ---------- explain ----------
-fn cmd_explain_dir(dir: &str, json: bool, mode: Option<Mode>, _target: &str) -> ExitCode {
+fn cmd_explain_dir(dir: &str, json: bool, mode: Option<Mode>, target: &str) -> ExitCode {
     let (entry, text, edition) = match load_project_entry(dir, json) {
         Ok(parts) => parts,
         Err(code) => return code,
@@ -1909,6 +1924,7 @@ fn cmd_explain_dir(dir: &str, json: bool, mode: Option<Mode>, _target: &str) -> 
         Ok(module) => {
             let mut inference = infer_module_mode_named(&module, display_path(&entry));
             apply_explicit_mode(&mut inference, mode);
+            apply_target_mode(&mut inference, mode, target);
             emit_explain_success(&inference, json)
         }
         Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&entry), &text, json),
@@ -1958,6 +1974,7 @@ fn cmd_explain(args: &[String]) -> ExitCode {
         Ok(module) => {
             let mut inference = infer_module_mode_named(&module, display_path(&file));
             apply_explicit_mode(&mut inference, mode);
+            apply_target_mode(&mut inference, mode, &target);
             emit_explain_success(&inference, json)
         }
         Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&file), &text, json),

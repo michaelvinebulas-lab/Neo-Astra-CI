@@ -19,6 +19,7 @@ use astra_core::migrate::migrate_source as rewrite_source;
 use astra_core::parser::{ParseOptions, parse_with_options};
 use astra_core::resolver::resolve_module;
 use astra_core::resolver::{ModuleGraph, collect_module_specifiers};
+use astra_core::target_capabilities::target_supports_mode;
 use astra_core::type_surface::{ProjectModule, check_module_graph_with_imports};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -457,6 +458,31 @@ pub struct ProjectCheckResponse {
 
 /// Checks a project source list through `check_module_graph` and returns a
 /// structured response.
+fn mode_source_label(explicit: Option<Mode>) -> &'static str {
+    if explicit.is_some() {
+        "explicit"
+    } else {
+        "inferred"
+    }
+}
+
+fn target_mode_diagnostic(target: &str, mode: Mode) -> Option<Diagnostic> {
+    if target_supports_mode(target, mode) {
+        return None;
+    }
+    Some(
+        Diagnostic::error(
+            "NS5008",
+            format!(
+                "Mode '{}' is not supported by target '{}'.",
+                mode.as_str(),
+                target
+            ),
+        )
+        .with_hint("Choose a target that supports this mode or lower the requirement."),
+    )
+}
+
 pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
     if request.api_version != API_VERSION {
         return ProjectCheckResponse {
@@ -555,6 +581,23 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
         "integerPolicy": request.integer_policy,
         "stringsModel": request.strings_model,
     });
+
+    if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+        let first = request.sources.first();
+        return ProjectCheckResponse {
+            api_version: API_VERSION.to_owned(),
+            ok: false,
+            modules: vec![ModuleCheckResult {
+                key: first.map_or_else(|| "<project>".to_owned(), |source| source.key.clone()),
+                path: first.map_or_else(|| "<project>".to_owned(), |source| source.path.clone()),
+                diagnostics: vec![diagnostic],
+                ok: false,
+                ir: None,
+            }],
+            program: None,
+            metadata,
+        };
+    }
 
     if !project_inference.is_ok() {
         let mut module_results: Vec<ModuleCheckResult> = request
@@ -855,6 +898,21 @@ pub fn compile_project(request: &ProjectCompileRequest) -> ProjectCompileRespons
         .mode
         .unwrap_or_else(|| project_inference.resolved_mode());
 
+    if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+        return ProjectCompileResponse {
+            api_version: API_VERSION.to_owned(),
+            ok: false,
+            modules: Vec::new(),
+            host_shim: String::new(),
+            diagnostics: vec![diagnostic],
+            metadata: json!({
+                "target": request.target,
+                "mode": selected_mode,
+                "modeSource": mode_source_label(request.mode),
+            }),
+        };
+    }
+
     if !project_inference.is_ok() {
         return ProjectCompileResponse {
             api_version: API_VERSION.to_owned(),
@@ -1058,6 +1116,13 @@ impl FrontendCompiler {
                     "inferred"
                 };
                 let selected_mode = request.mode.unwrap_or_else(|| inference.resolved_mode());
+                if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+                    return CompileResponse::failure(vec![diagnostic]).with_metadata(json!({
+                        "target": request.target,
+                        "mode": selected_mode,
+                        "modeSource": mode_source_label(request.mode),
+                    }));
+                }
                 if request.mode.is_none() && !inference.is_ok() {
                     return CompileResponse::failure(inference.diagnostics.clone()).with_metadata(
                         json!({
@@ -1381,6 +1446,10 @@ fn explain_for_request(request: &CompileRequest) -> ExplainResponse {
                         ),
                     ));
                 }
+            }
+            let selected_mode = request.mode.unwrap_or_else(|| inference.resolved_mode());
+            if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+                inference.diagnostics.push(diagnostic);
             }
             ExplainResponse {
                 api_version: API_VERSION.to_owned(),

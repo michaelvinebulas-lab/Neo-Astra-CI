@@ -527,16 +527,22 @@ into `master`, branch 1.5 from the 1.4 tip and sync from 1.4, not directly from
 
 ### SUITE-01 - mode matrix on every target
 
-- [ ] Inventory the declared mode/capability matrix for native, C, JS, TS, Rust,
-      Go, Lua, Ruby, Java, Wasm (web + WASI), machine-code, and Nova.
-- [ ] Define and enforce which of `core`, `app`, `web`, and `system` each target
-      actually supports; unsupported combinations must fail with an explicit
-      diagnostic instead of silent degradation.
+- [x] Inventory the declared mode/capability matrix for native, C, JS, TS, Rust,
+      Go, Lua, Ruby, Java, Wasm (web + WASI), machine-code, and Nova. The table
+      lives in `crates/astra-core/src/target_capabilities.rs`; JS/TS keep system
+      mode because the CLI emits host calls, while the browser sandbox is a
+      separate boundary.
+- [x] Define and enforce which of `core`, `app`, `web`, and `system` each target
+      actually supports. Unsupported combinations now fail with `NS5008`
+      instead of silent degradation; the gate runs in `check`, `check_project`,
+      `compile`, `compile_project`, `explain`, and native CLI explain.
 - [ ] Record target-specific capability sets (FFI, `fs`, `net`, threads, manual
       memory, GC, host bindings) in one portable matrix consumed by compiler,
-      CLI, LSP, doctor, and docs.
-- [ ] Add a conformance matrix where every mode/target pair is either `PASS`
-      with evidence or `UNSUPPORTED` with a stable error code and reason.
+      CLI, LSP, doctor, and docs. The mode-level matrix is in place; capability-
+      level entries and doctor wiring remain open.
+- [x] Add a conformance matrix where every mode/target pair is either `PASS`
+      with evidence or `UNSUPPORTED` with `NS5008`; see
+      `conformance/suite/run-suite-01.mjs` and `conformance/suite/suite-01-report.md`.
 - [ ] Verify CLI, `astra explain`, Nova JSON, and LSP publish identical mode
       diagnostics and reasons for the same source on each target.
 - [ ] Verify `astra doctor --target <name>` resolves every 1.4 toolchain with

@@ -20,6 +20,7 @@ pub mod mode;
 pub mod parser;
 pub mod resolver;
 pub mod span;
+pub mod target_capabilities;
 pub mod type_surface;
 pub mod types;
 

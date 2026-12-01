@@ -85,6 +85,7 @@ pub const CATALOG: &str = concat!(
     "NS5005|0.1|Invalid capability or mode annotation\n",
     "NS5006|0.1|No single built-in mode satisfies a project requirement\n",
     "NS5007|0.1|System mode: two or more state-changing calls in a target-native-order position (binary operands, array elements, struct fields, map entries) - hoist the calls into bindings\n",
+    "NS5008|0.2|Mode is not supported by the selected target (SUITE-01 target/mode matrix)\n",
     "NS6001|0.1|Manual allocation outside a manual-memory scope\n",
     "NS6002|0.1|Manual allocation of a GC-managed element type\n",
     "NS7001|0.1|Unknown or unsupported script language\n",
