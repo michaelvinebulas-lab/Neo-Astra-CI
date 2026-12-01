@@ -1188,7 +1188,7 @@ impl FrontendCompiler {
     /// Checks and attaches typed IR for one backend target.
     #[must_use]
     pub fn compile(&self, request: &CompileRequest) -> CompileResponse {
-if let Some(diagnostic) =
+        if let Some(diagnostic) =
             target_validation_diagnostic(&request.target, request.mode.unwrap_or(Mode::Core))
         {
             return CompileResponse::failure(vec![diagnostic]).with_metadata(json!({

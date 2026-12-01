@@ -167,7 +167,7 @@ impl ProjectManifests {
             .and_then(Mode::parse)
     }
 
-fn source_check_target(&self) -> String {
+    fn source_check_target(&self) -> String {
         let target = if self.build_present {
             self.build_default_target()
                 .unwrap_or_else(|| "js".to_owned())
