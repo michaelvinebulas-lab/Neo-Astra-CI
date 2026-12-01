@@ -2200,7 +2200,7 @@ mod tests {
         assert!(java.contains(r#""type":"java-source""#), "{java}");
 
         let wasm = process_json(
-            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"wasm","mode":"web"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"compile","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"module app.main\nfn main() -> i32 { return 42 }\n"},"target":"wasm-web","mode":"web"}}"#,
         );
         assert!(wasm.contains(r#""type":"wat-source""#), "{wasm}");
         assert!(wasm.contains("$astra_gc_sweep"), "{wasm}");

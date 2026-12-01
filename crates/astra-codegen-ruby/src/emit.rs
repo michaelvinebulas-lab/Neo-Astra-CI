@@ -580,19 +580,15 @@ impl<'a> Emitter<'a> {
                                 }
                             }
                         }
-                        Some(format!(
-                            "->(__astra_v) {{ {} }}",
-                            conditions.join(" && ")
-                        ))
+                        Some(format!("->(__astra_v) {{ {} }}", conditions.join(" && ")))
                     }
                     "None" => Some(
                         "->(__astra_v) { __astra_v.is_a?(AstraRT::Option) && __astra_v.none? }"
                             .to_owned(),
                     ),
                     "Err" => {
-                        let mut conditions = vec![
-                            "__astra_v.is_a?(AstraRT::Result) && __astra_v.err?".to_owned(),
-                        ];
+                        let mut conditions =
+                            vec!["__astra_v.is_a?(AstraRT::Result) && __astra_v.err?".to_owned()];
                         for inner in arguments {
                             match &inner.kind {
                                 PatternKind::Identifier(binding) => {
@@ -615,10 +611,7 @@ impl<'a> Emitter<'a> {
                                 }
                             }
                         }
-                        Some(format!(
-                            "->(__astra_v) {{ {} }}",
-                            conditions.join(" && ")
-                        ))
+                        Some(format!("->(__astra_v) {{ {} }}", conditions.join(" && ")))
                     }
                     _ => {
                         for (index, inner) in arguments.iter().enumerate() {
@@ -1495,10 +1488,7 @@ impl<'a> Emitter<'a> {
                         self.check_type(&parameter.ty);
                     }
                 }
-                format!(
-                    "{header}require '{}'\n",
-                    declaration.name.to_lowercase()
-                )
+                format!("{header}require '{}'\n", declaration.name.to_lowercase())
             }
             ItemKind::ScriptBlock(script) => self.script(script),
             ItemKind::ScopedItems(scoped) => {

@@ -731,7 +731,8 @@ fn fallible_function_with_explicit_return_parses_when_luac_is_available() {
     if Command::new("luac").arg("-v").output().is_err() {
         return;
     }
-    let generated = emit("fn f() -> i32 ! ParseIntError { return 1 }\npub fn main() -> i32 { return 0 }");
+    let generated =
+        emit("fn f() -> i32 ! ParseIntError { return 1 }\npub fn main() -> i32 { return 0 }");
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("fallible.lua");
     std::fs::write(&path, &generated.source).expect("write generated source");
@@ -766,8 +767,91 @@ fn generated_lua_parses_and_runs_when_interpreter_is_available() {
         "luac rejected generated source: {}",
         String::from_utf8_lossy(&check.stderr)
     );
-    let run = Command::new("lua").arg(&path).output().expect("run generated Lua");
+    let run = Command::new("lua")
+        .arg(&path)
+        .output()
+        .expect("run generated Lua");
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert!(run.status.success(), "generated Lua exited badly: {stdout}");
     assert!(stdout.contains("hello from lua"), "stdout: {stdout}");
+}
+
+#[test]
+fn array_and_byte_slices_run_on_lua() {
+    if Command::new("lua").arg("-v").output().is_err() {
+        return;
+    }
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+            let xs = [10, 20, 30, 40]\n\
+            let ys = xs.slice(1, 3)\n\
+            println(ys.len())\n\
+            println(ys[0])\n\
+            let bs = b\"abcd\"\n\
+            let part = bs.slice(1, 3)\n\
+            println(part.len())\n\
+            println(part[0])\n\
+            return 0\n\
+        }",
+    );
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("slice.lua");
+    std::fs::write(&path, &generated.source).expect("write generated source");
+    let run = Command::new("lua")
+        .arg(&path)
+        .output()
+        .expect("run generated Lua");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        run.status.success(),
+        "generated Lua exited badly: {stdout}\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(stdout.contains("20"), "stdout: {stdout:?}");
+    assert!(stdout.contains("98"), "stdout: {stdout:?}");
+}
+
+#[test]
+fn runtime_guards_utf8_dependent_helpers() {
+    let runtime = emit("fn f() {}").source;
+    assert!(
+        runtime.contains("if not (utf8 and utf8.codes and utf8.char) then"),
+        "{runtime}"
+    );
+    assert!(
+        runtime.contains("function Astra.slice(value, start, finish)"),
+        "{runtime}"
+    );
+    // Every `utf8` *call* in the prelude must sit behind a capability guard so
+    // hosts without the 5.3 `utf8` library (Lua 5.1/5.2, LuaJIT) still load
+    // and run the generated file.
+    for (signature, call, guard) in [
+        (
+            "function Astra.char_count(text)",
+            "utf8.len(text)",
+            "if utf8 and utf8.len then",
+        ),
+        (
+            "function Astra.chars(text)",
+            "utf8.codes(text)",
+            "if utf8 and utf8.codes then",
+        ),
+        (
+            "function Astra.char_at(text, index)",
+            "utf8.codes(text)",
+            "if not (utf8 and utf8.codes and utf8.char) then",
+        ),
+    ] {
+        let start = runtime
+            .find(signature)
+            .unwrap_or_else(|| panic!("missing {signature}"));
+        let body = &runtime[start..];
+        let use_at = body
+            .find(call)
+            .unwrap_or_else(|| panic!("no call in {signature}"));
+        assert!(
+            body[..use_at].contains(guard),
+            "unguarded utf8 call in {signature}: {runtime}"
+        );
+    }
 }

@@ -262,7 +262,23 @@ function Astra.chars(text)
 end
 
 -- Neo Astra slices use half-open, zero-based byte offsets.
-function Astra.slice(text, start, finish)
+-- Strings use half-open, zero-based byte offsets. Tables (arrays and bytes)
+-- use the same half-open, zero-based element offsets and return a fresh array.
+function Astra.slice(value, start, finish)
+    if type(value) == "table" then
+        local from = math.floor(start)
+        local to = finish
+        if to == nil then to = #value else to = math.floor(to) end
+        if from < 0 or to < from or to > #value then
+            error("Astra.slice: slice range is out of bounds", 0)
+        end
+        local result = {}
+        for i = from + 1, to do
+            result[#result + 1] = value[i]
+        end
+        return result
+    end
+    local text = value
     local from = math.floor(start) + 1
     if finish == nil then return text:sub(from) end
     local to = math.floor(finish)
@@ -277,6 +293,11 @@ end
 
 function Astra.char_at(text, index)
     if index < 0 or index >= Astra.char_count(text) then return Astra.none() end
+    if not (utf8 and utf8.codes and utf8.char) then
+        -- Lua 5.2 and earlier hosts have no utf8 library: fall back to
+        -- byte-wise indexing so the helper never raises on its own.
+        return Astra.some(text:sub(math.floor(index) + 1, math.floor(index) + 1))
+    end
     local offset = 0
     for _, codepoint in utf8.codes(text) do
         if offset == index then return Astra.some(utf8.char(codepoint)) end

@@ -308,6 +308,23 @@ fn eval_const(expr: &Expr) -> Option<i32> {
                 BinaryOp::Divide if rhs != 0 => Some(lhs.wrapping_div(rhs)),
                 BinaryOp::DivideWrap if rhs != 0 => Some(lhs.wrapping_div(rhs)),
                 BinaryOp::Remainder if rhs != 0 => Some(lhs.wrapping_rem(rhs)),
+                BinaryOp::BitAnd => Some(lhs & rhs),
+                BinaryOp::BitOr => Some(lhs | rhs),
+                BinaryOp::BitXor => Some(lhs ^ rhs),
+                BinaryOp::Shl => {
+                    if rhs < 0 || rhs >= 32 {
+                        None
+                    } else {
+                        lhs.checked_shl(rhs as u32)
+                    }
+                }
+                BinaryOp::Shr => {
+                    if rhs < 0 || rhs >= 32 {
+                        None
+                    } else {
+                        lhs.checked_shr(rhs as u32)
+                    }
+                }
                 _ => None,
             }
         }
@@ -483,10 +500,7 @@ pub fn generate(module: &WasmModule, target: Target) -> Result<GeneratedWasm, Ba
         })
         .collect();
     if module_id.is_empty() {
-        return Err(BackendError::new(
-            "NS8001",
-            "module name must not be empty",
-        ));
+        return Err(BackendError::new("NS8001", "module name must not be empty"));
     }
     if module_id.as_bytes()[0].is_ascii_digit() {
         module_id.insert(0, '_');

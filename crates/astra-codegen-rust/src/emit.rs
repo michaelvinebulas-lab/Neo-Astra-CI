@@ -600,10 +600,10 @@ impl<'a> Emitter<'a> {
         let mut foreign_modules = BTreeSet::new();
         let mut foreign_functions = BTreeSet::new();
         let mut module_values = HashSet::new();
-        let mut user_identifiers = HashSet::new();
+        let mut raw_user_identifiers = HashSet::new();
         let mut reserved_violations = Vec::new();
         for item in &module.ast.items {
-            collect_item(item, &mut user_identifiers);
+            collect_item(item, &mut raw_user_identifiers);
             collect_module_values(item, &mut module_values);
             let mut declared = HashSet::new();
             collect_declared_names(item, &mut declared);
@@ -634,6 +634,10 @@ impl<'a> Emitter<'a> {
                 _ => {}
             }
         }
+        let user_identifiers: HashSet<String> = raw_user_identifiers
+            .into_iter()
+            .map(|name| ident(&name))
+            .collect();
         let mut rejects = Vec::new();
         if let Some(name) = reserved_violations.first() {
             rejects.push(BackendError::new(
@@ -814,7 +818,7 @@ impl<'a> Emitter<'a> {
                 return primitive.to_owned();
             }
             match name {
-                "str" => return "String".to_owned(),
+                "str" => return "std::string::String".to_owned(),
                 "bytes" => return "Vec<u8>".to_owned(),
                 "Never" => {
                     return self.reject(
@@ -874,7 +878,7 @@ impl<'a> Emitter<'a> {
             Sem::F64 => "f64".into(),
             Sem::Bool => "bool".into(),
             Sem::Char => "char".into(),
-            Sem::Str => "String".into(),
+            Sem::Str => "std::string::String".into(),
             Sem::Bytes => "Vec<u8>".into(),
             Sem::Unit => "()".into(),
             Sem::Never => self.reject(
@@ -954,7 +958,7 @@ impl<'a> Emitter<'a> {
                     text.clone()
                 }
             }
-            Literal::String(text) => format!("String::from({})", string_literal(text)),
+            Literal::String(text) => format!("std::string::String::from({})", string_literal(text)),
             Literal::Bytes(bytes) => format!(
                 "vec![{}]",
                 bytes

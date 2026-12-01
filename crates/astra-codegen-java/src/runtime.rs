@@ -174,8 +174,11 @@ pub const PRELUDE: &str = r#"
         for (int i = 0; i < values.length; i++) out[i] = (byte) values[i];
         return out;
     }
-    public static byte[] bytes(String value) {
-        return value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    public static AstraList<Integer> bytes(String value) {
+        byte[] raw = value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        AstraList<Integer> out = new AstraList<Integer>();
+        for (byte b : raw) out.add(((int) b) & 0xFF);
+        return out;
     }
     public static byte[] bytesNew(int length) { return new byte[length]; }
 

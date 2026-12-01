@@ -95,9 +95,9 @@ fn type_mapping_uses_rust_owned_types() {
     );
     let source = generated.source;
     assert!(source.contains("pub id: u64"));
-    assert!(source.contains("pub name: String"));
-    assert!(source.contains("Ready(String)"));
-    assert!(source.contains("astra_rt::OrderedMap<String, i32>"));
+    assert!(source.contains("pub name: std::string::String"));
+    assert!(source.contains("Ready(std::string::String)"));
+    assert!(source.contains("astra_rt::OrderedMap<std::string::String, i32>"));
     assert!(source.contains("Vec<u8>"));
 }
 

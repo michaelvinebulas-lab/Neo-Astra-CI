@@ -614,9 +614,11 @@ fn string_method_effects_are_rejected() {
         "pub fn main() -> i32 { let s = \"abc\"; println(s.char_at(0)); return 0 }",
         "NS8021",
     );
-    expect_rejected(
-        "pub fn main() -> i32 { let s = \"abc\"; println(s.chars()); return 0 }",
-        "NS8021",
+    let generated = emit("pub fn main() -> i32 { let s = \"abc\"; println(s.chars()); return 0 }");
+    assert!(
+        generated.source.contains("astraStrChars(s)"),
+        "{}",
+        generated.source
     );
 }
 
@@ -667,7 +669,9 @@ fn generated_go_builds_and_runs_when_toolchain_is_available() {
         "go build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let run = Command::new(binary).output().expect("run generated Go binary");
+    let run = Command::new(binary)
+        .output()
+        .expect("run generated Go binary");
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert!(run.status.success(), "generated Go exited badly: {stdout}");
     assert!(stdout.contains("hello from go"), "stdout: {stdout}");

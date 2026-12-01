@@ -855,13 +855,48 @@ impl<'a> Emitter<'a> {
             ExprKind::Identifier(name) if name == "None" => "none()".to_owned(),
             ExprKind::Identifier(name) => ident(name),
             ExprKind::Unary { operator, operand } => {
+                match operator {
+                    UnaryOp::Not => {
+                        let operand = self.expression(operand);
+                        return format!("(!({operand}))");
+                    }
+                    UnaryOp::Negate => {}
+                }
+                // Signed integer minimums cannot be represented as positive
+                // literals followed by negation (the magnitude overflows), so
+                // emit the minimum directly.
+                if let ExprKind::Literal(Literal::Integer(text)) = &operand.kind {
+                    let ty = self
+                        .type_of(expression)
+                        .or_else(|| split_numeric_suffix(text).1.and_then(suffix_semantic))
+                        .unwrap_or(Sem::I32);
+                    let (body, _) = split_numeric_suffix(text);
+                    let raw = body.replace('_', "");
+                    let (radix, digits) = if let Some(hex) =
+                        raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X"))
+                    {
+                        (16u32, hex)
+                    } else if let Some(binary) =
+                        raw.strip_prefix("0b").or_else(|| raw.strip_prefix("0B"))
+                    {
+                        (2u32, binary)
+                    } else {
+                        (10u32, raw.as_str())
+                    };
+                    if let Ok(value) = u128::from_str_radix(digits, radix) {
+                        match ty {
+                            Sem::I8 if value == 128 => return "((byte) (-128))".to_owned(),
+                            Sem::I16 if value == 32768 => return "((short) (-32768))".to_owned(),
+                            Sem::I32 if value == 2147483648 => return "-2147483648".to_owned(),
+                            Sem::I64 | Sem::Isize if value == 9223372036854775808 => {
+                                return "-9223372036854775808L".to_owned();
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let operand = self.expression(operand);
-                let result = match operator {
-                    UnaryOp::Negate => format!("(-({operand}))"),
-                    UnaryOp::Not => return format!("(!({operand}))"),
-                };
-                // Java promotes byte/short operands to int; restore the narrow
-                // type so the result still fits the checker's `i8`/`i16`.
+                let result = format!("(-({operand}))");
                 match self.type_of(expression) {
                     Some(Sem::I8) => format!("((byte) ({result}))"),
                     Some(Sem::I16) => format!("((short) ({result}))"),
@@ -1094,6 +1129,16 @@ impl<'a> Emitter<'a> {
             format!("<{}>", types.join(", "))
         };
         format!("new {}{}({})", ident(name), generics, values.join(", "))
+    }
+
+    fn helper_capture_names(&self) -> Vec<String> {
+        let mut merged: BTreeMap<String, String> = BTreeMap::new();
+        for scope in &self.locals {
+            for (name, ty) in scope {
+                merged.insert(name.clone(), ty.clone());
+            }
+        }
+        merged.keys().cloned().collect()
     }
 
     /// Visible locals are passed into generated helpers so block, map, `if`,
@@ -1330,7 +1375,7 @@ impl<'a> Emitter<'a> {
         // enum values. Booleans, floats, 64-bit integers, and payload enums
         // (mapped to Object) use the instanceof/`Objects.equals` chain below.
         let switchable = match scrutinee_sem.as_ref() {
-            Some(Sem::I32 | Sem::U8 | Sem::U16 | Sem::Char | Sem::Str) => true,
+            Some(Sem::I8 | Sem::I16 | Sem::I32 | Sem::U8 | Sem::U16 | Sem::Char | Sem::Str) => true,
             Some(Sem::Named(name, _)) => {
                 self.type_names.contains(name) && !self.payload_enums.contains(name)
             }

@@ -110,6 +110,15 @@ func astraSliceGet[T any](slice []T, index int) astraOption[T] {
     return astraOption[T]{Value: slice[index], Set: true}
 }
 
+func astraStrChars(s string) []string {
+    runes := []rune(s)
+    out := make([]string, len(runes))
+    for i, r := range runes {
+        out[i] = string(r)
+    }
+    return out
+}
+
 // insert replaces an existing entry and reports the previous value as an
 // astraOption, matching the checked `map.insert` signature.
 func astraMapInsert[K comparable, V any](m map[K]V, key K, value V) astraOption[V] {
@@ -203,6 +212,7 @@ const HELPER_IDENTIFIERS: &[&str] = &[
     "astraMapIndex",
     "astraMapGet",
     "astraSliceGet",
+    "astraStrChars",
     "astraMapInsert",
     "astraUnwrapOption",
     "astraUnwrapOptionOr",
@@ -1364,17 +1374,6 @@ impl<'a> Emitter<'a> {
     }
 
     fn match_expr(&mut self, value: &Expr, arms: &[MatchArm], whole: &Expr) -> String {
-        if arms.iter().any(|arm| {
-            !matches!(
-                arm.pattern.kind,
-                PatternKind::Wildcard | PatternKind::Literal(_)
-            )
-        }) {
-            return self.reject(
-                "NS8021",
-                "pattern matching beyond literals and wildcards is not supported by the Go backend first slice",
-            );
-        }
         let return_type = self
             .annotation_type(whole)
             .unwrap_or_else(|| "interface{}".to_owned());
@@ -1999,10 +1998,12 @@ impl<'a> Emitter<'a> {
                 }
                 format!("[]byte({rendered_target})")
             }
-            "chars" => self.reject(
-                "NS8021",
-                "str.chars returns [str] and has no Go lowering in this slice",
-            ),
+            "chars" => {
+                if !is_str {
+                    return self.reject("NS8021", "chars is only defined for str");
+                }
+                format!("astraStrChars({rendered_target})")
+            }
             "to_int" => self.reject(
                 "NS8021",
                 "str.to_int carries a ParseIntError effect and requires (value, error) handling",
@@ -2410,10 +2411,7 @@ impl<'a> Emitter<'a> {
                         })
                         || function.return_type.is_none()
                     {
-                        self.reject(
-                            "NS8001",
-                            "main must take no parameters and return i32",
-                        );
+                        self.reject("NS8001", "main must take no parameters and return i32");
                     }
                     let main_return =
                         self.function_return(&function.return_type, &function.error_set);
