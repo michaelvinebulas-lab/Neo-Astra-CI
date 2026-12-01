@@ -185,8 +185,13 @@ fn control_flow_and_ranges_emit_go_loops() {
     assert!(generated.source.contains("if (total) > (0) {"));
     assert!(generated.source.contains("} else {"));
     assert!(generated.source.contains("for (total) < (3) {"));
-    assert!(generated.source.contains("for i := 0; i < 3; i++ {"));
-    assert!(generated.source.contains("for j := 0; j <= 3; j++ {"));
+    // Range loops declare the counter with its element width and increment it
+    // inside the body, so the loop variable keeps the width the checker
+    // inferred instead of defaulting to Go's `int`.
+    assert!(generated.source.contains("var i int32 = 0"));
+    assert!(generated.source.contains("for i < 3 {"));
+    assert!(generated.source.contains("var j int32 = 0"));
+    assert!(generated.source.contains("for j <= 3 {"));
     assert!(generated.source.contains("for _, value := range"));
 }
 
@@ -223,8 +228,12 @@ fn literals_collections_and_patterns_emit_go_constructs() {
     assert!(source.contains("Age int32"));
     assert!(source.contains("type State struct {"));
     assert!(source.contains("StateTagIdle = 0"));
-    assert!(source.contains("switch __astra_tmp_1 {"));
-    assert!(source.contains("case 0:"));
+    // Integer scrutines dispatch through an if/else chain. Go's semicolon
+    // insertion requires the closing brace of one arm to share the line with
+    // the next arm's `else`.
+    assert!(source.contains("if __astra_tmp_1 =="));
+    assert!(source.contains("} else {"));
+    assert!(!source.contains("switch __astra_tmp_1"));
     assert!(source.contains("Profile{Name: \"Ada\", Age: 36}"));
     assert!(source.contains("[]interface{}{1, 2, 3}"));
     assert!(source.contains("map[interface{}]interface{}{\"a\": 1}"));
@@ -605,6 +614,27 @@ fn helper_namespace_and_generated_temporaries_are_hygienic() {
 }
 
 #[test]
+fn string_iteration_yields_runes_as_strings() {
+    // Astra iterates characters (strings, not bytes or runes), so the loop
+    // range must go through the same helper `str.chars` uses rather than
+    // ranging the Go string directly (which would yield byte offsets and
+    // rune values).
+    let generated = emit(
+        "pub fn main() -> i32 {\n    let s = \"héllo\";\n    for c in s {\n        println(c);\n    }\n    return 0\n}",
+    );
+    assert!(
+        generated.source.contains("range astraStrChars(s)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        !generated.source.contains("range s"),
+        "must not range the string directly: {}",
+        generated.source
+    );
+}
+
+#[test]
 fn string_method_effects_are_rejected() {
     expect_rejected(
         "pub fn main() -> i32 { let s = \"abc\"; println(s.byte_at(0)); return 0 }",
@@ -651,7 +681,28 @@ fn generated_go_builds_and_runs_when_toolchain_is_available() {
     if Command::new("go").arg("version").output().is_err() {
         return; // Go is optional on this host.
     }
-    let generated = emit("pub fn main() -> i32 { println(\"hello from go\"); return 0 }");
+    let generated = try_emit_checked(
+        "pub fn main() -> i32 {\n\
+             println(\"hello from go\")\n\
+             let v: Option<i32> = Some(7)\n\
+             match v {\n\
+                 Some(n) => {\n\
+                     println(n)\n\
+                 }\n\
+                 None => {\n\
+                     println(0)\n\
+                 }\n\
+             }\n\
+             let mut total = 0\n\
+             for i in 1..4 {\n\
+                 total = total + i\n\
+             }\n\
+             println(total)\n\
+             return 0\n\
+         }",
+        Edition::V0_2,
+    )
+    .expect("checked emission should succeed");
     let directory = tempfile::tempdir().expect("tempdir");
     std::fs::write(directory.path().join("go.mod"), &generated.manifest).expect("write go.mod");
     std::fs::write(directory.path().join("main.go"), &generated.source).expect("write main.go");
@@ -675,4 +726,6 @@ fn generated_go_builds_and_runs_when_toolchain_is_available() {
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert!(run.status.success(), "generated Go exited badly: {stdout}");
     assert!(stdout.contains("hello from go"), "stdout: {stdout}");
+    assert!(stdout.contains('7'), "Some binding must execute: {stdout}");
+    assert!(stdout.contains('6'), "range loop total 1+2+3: {stdout}");
 }
