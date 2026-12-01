@@ -893,6 +893,7 @@ fn ffi_mapping_problems(
     mapping: Option<&serde_json::Value>,
     required: bool,
     active_target: &str,
+    root: &std::path::Path,
 ) -> Vec<(String, &'static str)> {
     let Some(mapping) = mapping else {
         return if required {
@@ -941,7 +942,24 @@ fn ffi_mapping_problems(
             .and_then(|value| value.as_str());
         let kind = target_mapping.get("type").and_then(|value| value.as_str());
         match source {
-            Some(source) if !source.is_empty() => {}
+            Some(source) if !source.is_empty() => {
+                let contained = source == "inline"
+                    || source.contains(':')
+                    || std::fs::canonicalize(root)
+                        .ok()
+                        .zip(std::fs::canonicalize(root.join(source)).ok())
+                        .is_none_or(|(real_root, real_source)| {
+                            real_source.starts_with(&real_root)
+                        });
+                if !contained {
+                    problems.push((
+                        format!(
+                            "The manifest ffi mapping for '{name}' target '{target}' escapes the project root."
+                        ),
+                        "Use a source path inside the project or a package specifier.",
+                    ));
+                }
+            }
             _ => problems.push((
                 format!(
                     "The manifest ffi mapping for '{name}' target '{target}' needs a non-empty source."
@@ -951,6 +969,28 @@ fn ffi_mapping_problems(
         }
         match kind {
             Some(kind) if !kind.is_empty() => {
+                const ALLOWED: &[&str] = &[
+                    "c-abi",
+                    "esm",
+                    "rust-crate",
+                    "go-module",
+                    "lua-module",
+                    "ruby-gem",
+                    "java-jni",
+                    "wasm-import",
+                    "inline-js",
+                    "inline-ts",
+                    "inline-c",
+                    "inline-cpp",
+                ];
+                if !ALLOWED.contains(&kind) {
+                    problems.push((
+                        format!(
+                            "The manifest ffi mapping for '{name}' target '{target}' uses unknown type '{kind}'."
+                        ),
+                        "Use a supported FFI mapping type.",
+                    ));
+                }
                 if kind.starts_with("inline-") && source != Some("inline") {
                     problems.push((
                         format!(
@@ -967,14 +1007,30 @@ fn ffi_mapping_problems(
                 "Set type to a supported FFI mapping type.",
             )),
         }
-        for field in ["ownership", "threading", "errors"] {
+        for field in ["ownership", "threading", "errors", "encoding"] {
             let value = target_mapping.get(field).and_then(|value| value.as_str());
             if value.is_none_or(str::is_empty) {
                 problems.push((
                     format!(
                         "The manifest ffi mapping for '{name}' target '{target}' needs a non-empty {field}."
                     ),
-                    "State ownership, threading, and error behavior for every FFI mapping.",
+                    "State ownership, threading, error behavior, and string encoding for every FFI mapping.",
+                ));
+                continue;
+            }
+            let allowed: &[&str] = match field {
+                "ownership" => &["borrowed", "owned", "shared"],
+                "threading" => &["any", "single", "main-thread", "safe", "single-threaded"],
+                "errors" => &["explicit", "panic", "propagate", "result-tag", "exception"],
+                _ => &["utf8", "bytes"],
+            };
+            if !allowed.contains(&value.unwrap_or_default()) {
+                problems.push((
+                    format!(
+                        "The manifest ffi mapping for '{name}' target '{target}' uses unknown {field} '{value}'.",
+                        value = value.unwrap_or_default()
+                    ),
+                    "Use a declared FFI contract value.",
                 ));
             }
         }
@@ -1171,6 +1227,7 @@ fn project_check(project: &ProjectManifests, json: bool, mode: Option<Mode>) -> 
                     mapping,
                     declaration.kind == FfiDeclarationKind::Foreign,
                     &active_target,
+                    &project.root,
                 );
                 for (message, hint) in problems {
                     let path = display_path(absolute_path);
@@ -1728,6 +1785,22 @@ fn load_project_entry(dir: &str, json: bool) -> Result<(String, String, Edition)
     Ok((entry, text, edition))
 }
 
+fn apply_explicit_mode(inference: &mut ModeInference, explicit: Option<Mode>) {
+    if let Some(mode) = explicit {
+        inference.explicit_mode = Some(mode);
+        if !mode.allows(inference.required_mode) {
+            inference.diagnostics.push(Diagnostic::error(
+                "NS5001",
+                format!(
+                    "Explicit mode '{}' does not satisfy required mode '{}'.",
+                    mode.as_str(),
+                    inference.required_mode.as_str()
+                ),
+            ));
+        }
+    }
+}
+
 fn emit_explain_success(inference: &ModeInference, json: bool) -> ExitCode {
     if json {
         let inference_value = serde_json::to_value(inference).unwrap_or_default();
@@ -1735,10 +1808,14 @@ fn emit_explain_success(inference: &ModeInference, json: bool) -> ExitCode {
             "{}",
             serde_json::to_string_pretty(&NativeExplainResponse {
                 api_version: API_VERSION.to_owned(),
-                ok: true,
+                ok: inference.is_ok(),
                 inference: Some(inference_value),
                 explanation: Some(inference.explain()),
-                diagnostics: Vec::new(),
+                diagnostics: inference
+                    .diagnostics
+                    .iter()
+                    .map(|diagnostic| serde_json::json!(diagnostic.to_string()))
+                    .collect(),
             })
             .unwrap_or_default()
         );
@@ -1877,14 +1954,15 @@ fn cmd_ast(args: &[String]) -> ExitCode {
 }
 
 // ---------- explain ----------
-fn cmd_explain_dir(dir: &str, json: bool, _mode: Option<Mode>, _target: &str) -> ExitCode {
+fn cmd_explain_dir(dir: &str, json: bool, mode: Option<Mode>, _target: &str) -> ExitCode {
     let (entry, text, edition) = match load_project_entry(dir, json) {
         Ok(parts) => parts,
         Err(code) => return code,
     };
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
-            let inference = infer_module_mode_named(&module, display_path(&entry));
+            let mut inference = infer_module_mode_named(&module, display_path(&entry));
+            apply_explicit_mode(&mut inference, mode);
             emit_explain_success(&inference, json)
         }
         Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&entry), &text, json),
@@ -1932,7 +2010,8 @@ fn cmd_explain(args: &[String]) -> ExitCode {
 
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
-            let inference = infer_module_mode_named(&module, display_path(&file));
+            let mut inference = infer_module_mode_named(&module, display_path(&file));
+            apply_explicit_mode(&mut inference, mode);
             emit_explain_success(&inference, json)
         }
         Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&file), &text, json),

@@ -412,7 +412,31 @@ function ffiMappingProblems(
         span: null,
         hint: "Set type to a supported FFI mapping type.",
       });
-    } else if (type.startsWith("inline-") && source !== "inline") {
+    } else {
+      const allowed = new Set([
+        "c-abi",
+        "esm",
+        "rust-crate",
+        "go-module",
+        "lua-module",
+        "ruby-gem",
+        "java-jni",
+        "wasm-import",
+        "inline-js",
+        "inline-ts",
+        "inline-c",
+        "inline-cpp",
+      ]);
+      if (!allowed.has(type)) {
+        problems.push({
+          code: "NS7007",
+          severity: "error",
+          message: `The manifest ffi mapping for '${name}' target '${target}' uses unknown type '${type}'.`,
+          span: null,
+          hint: "Use a supported FFI mapping type.",
+        });
+      }
+      if (type.startsWith("inline-") && source !== "inline") {
       problems.push({
         code: "NS7007",
         severity: "error",
@@ -420,8 +444,15 @@ function ffiMappingProblems(
         span: null,
         hint: "Inline mappings use source: \"inline\".",
       });
+      }
     }
-    for (const field of ["ownership", "threading", "errors"] as const) {
+    const allowedValues: Record<string, readonly string[]> = {
+      ownership: ["borrowed", "owned", "shared"],
+      threading: ["any", "single", "main-thread", "safe", "single-threaded"],
+      errors: ["explicit", "panic", "propagate", "result-tag", "exception"],
+      encoding: ["utf8", "bytes"],
+    };
+    for (const [field, allowed] of Object.entries(allowedValues)) {
       const value = targetMapping[field];
       if (typeof value !== "string" || value.length === 0) {
         problems.push({
@@ -429,12 +460,48 @@ function ffiMappingProblems(
           severity: "error",
           message: `The manifest ffi mapping for '${name}' target '${target}' needs a non-empty ${field}.`,
           span: null,
-          hint: "State ownership, threading, and error behavior for every FFI mapping.",
+          hint: "State ownership, threading, error behavior, and string encoding for every FFI mapping.",
+        });
+      } else if (!allowed.includes(value)) {
+        problems.push({
+          code: "NS7007",
+          severity: "error",
+          message: `The manifest ffi mapping for '${name}' target '${target}' uses unknown ${field} '${value}'.`,
+          span: null,
+          hint: "Use a declared FFI contract value.",
         });
       }
     }
   }
   return problems;
+}
+
+function assertInsideProject(
+  root: string,
+  candidate: string,
+  label: string,
+  manifest: ManifestDocument,
+  cwd: string,
+): void {
+  const relativePath = relative(root, candidate);
+  const realRoot = realpathSync(root);
+  const realCandidate = existsSync(candidate) ? realpathSync(candidate) : candidate;
+  const realRelative = relative(realRoot, realCandidate);
+  if (
+    relativePath === "" ||
+    relativePath === ".." ||
+    relativePath.startsWith(`..${sep}`) ||
+    isAbsolute(relativePath) ||
+    realRelative === ".." ||
+    realRelative.startsWith(`..${sep}`) ||
+    isAbsolute(realRelative)
+  ) {
+    throw new CliError(
+      "NS9014",
+      `${label} '${candidate}' does not resolve inside the project.`,
+      displayPath(manifest.file.path, cwd),
+    );
+  }
 }
 
 function resolveFfiSource(
@@ -2717,6 +2784,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
         typeof configuredOutDir === "string"
           ? resolve(root, configuredOutDir)
           : resolve(root, "dist", targetName);
+      assertInsideProject(root, outDir, "Output directory", manifest, cwd);
 
       let mainCPath = "";
       let hostCPath = "";
@@ -3101,6 +3169,7 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
       typeof configuredOutDir === "string"
         ? resolve(root, configuredOutDir)
         : resolve(root, "dist", targetName);
+    assertInsideProject(root, outDir, "Output directory", manifest, cwd);
     // TypeScript targets write `.ts` sources, but ESM import specifiers stay
     // `.js` for both backends: under `moduleResolution: nodenext`, tsc maps a
     // `./util.js` specifier onto `util.ts` at type-check time and onto the
