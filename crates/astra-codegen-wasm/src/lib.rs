@@ -13,16 +13,27 @@
 //!   (`size`, `mark`, `next`, reserved tag) and a 16-byte-aligned payload that
 //!   starts at `header + 16`. Free blocks are **split** when the remainder can
 //!   hold another header, and adjacent free blocks are **coalesced** on sweep.
-//! - **No host imports.** The supported subset never calls a host function, so
-//!   no `env.astra_print` / `wasi_snapshot_preview1.fd_write` import is emitted;
-//!   the module instantiates without a host import dictionary. `Target` only
-//!   selects the reported target name for this slice.
+//! - **Host imports only when referenced.** The supported subset never calls a
+//!   host function, so no `env.astra_print` / `wasi_snapshot_preview1.fd_write`
+//!   import is emitted: any expression that could reference a host function
+//!   (a call) is rejected with `NS8001` before emission, and the module
+//!   instantiates without a host import dictionary.
 //! - Constant folding with wrapping `i32` arithmetic and precise rejection of
-//!   literals outside the `i32` range.
+//!   literals outside the `i32` range. `-2147483648` (`i32::MIN`) is accepted
+//!   when it reaches this crate as a negated literal (the compiler API and
+//!   hand-built modules), because only the negated `i32` value must fit; the
+//!   shared checker still rejects the source text `-2147483648`, since it types
+//!   the bare positive literal first. `2147483649`, float literals, malformed
+//!   radices, and octal (`0o`) are rejected.
+//! - Only top-level `fn` items are accepted. Every other item kind (`struct`,
+//!   `enum`, `const`, `type`, `import`, `export`, `foreign module`, script
+//!   blocks, scoped items) is rejected with `NS8001` before any WAT is emitted.
 //! - A required zero-argument `i32` `main`. A module without it is rejected
 //!   with `NS8001`; no export or manifest is fabricated for a no-main module.
-//!   Target selection is caller-controlled (the compiler API currently derives
-//!   Web vs WASI from capability mode); this crate only reports the choice.
+//!   Target selection is caller-controlled: `Target::from_name` maps the
+//!   public `wasm-web` / `wasm-wasi` ids and `generate` only reports the
+//!   choice. The compiler API must thread the requested target through this
+//!   mapping instead of deriving Web vs WASI from capability mode.
 //!
 //! ## GC is a marker-only stub — not a collector
 //!
@@ -58,6 +69,19 @@ impl Target {
         match self {
             Self::Web => "wasm32-web",
             Self::Wasi => "wasm32-wasi",
+        }
+    }
+
+    /// Maps a public target id onto this backend's target. The compiler API
+    /// should thread the requested target through this mapping instead of
+    /// deriving Web vs WASI from capability mode; unknown ids return `None`
+    /// so the caller reports an explicit diagnostic rather than guessing.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "wasm-web" | "wasm32-web" => Some(Self::Web),
+            "wasm-wasi" | "wasm32-wasi" => Some(Self::Wasi),
+            _ => None,
         }
     }
 }
@@ -265,8 +289,10 @@ pub const RUNTIME_WAT: &str = r#"
 
 /// Parses an integer literal the same way the checker does: underscores are
 /// ignored, a recognized suffix is stripped, and `0x`/`0b` select radix 16/2.
-/// Values outside the `i32` range are rejected rather than wrapping silently.
-fn parse_integer(text: &str) -> Option<i32> {
+/// The wide form keeps the full `i64` range so the operand of a negation can
+/// be parsed even when its positive value is outside `i32` (only
+/// `-2147483648`, the `i32::MIN` constant, survives the later narrowing).
+fn parse_integer_wide(text: &str) -> Option<i64> {
     let cleaned = text.replace('_', "");
     let (raw, _suffix) = astra_core::literal::integer_suffix(&cleaned);
     let (radix, digits) =
@@ -277,8 +303,13 @@ fn parse_integer(text: &str) -> Option<i32> {
         } else {
             (10, raw)
         };
-    let wide = i64::from_str_radix(digits, radix).ok()?;
-    i32::try_from(wide).ok()
+    i64::from_str_radix(digits, radix).ok()
+}
+
+/// Narrow `i32` view of [`parse_integer_wide`]. Values outside the `i32`
+/// range are rejected rather than wrapping silently.
+fn parse_integer(text: &str) -> Option<i32> {
+    i32::try_from(parse_integer_wide(text)?).ok()
 }
 
 /// Constant folding uses wrapping i32 arithmetic, matching the only integer
@@ -287,13 +318,20 @@ fn parse_integer(text: &str) -> Option<i32> {
 fn eval_const(expr: &Expr) -> Option<i32> {
     match &expr.kind {
         ExprKind::Literal(Literal::Integer(text)) => parse_integer(text),
-        ExprKind::Unary { operator, operand } => {
-            let value = eval_const(operand)?;
-            match operator {
-                UnaryOp::Negate => Some(value.wrapping_neg()),
-                UnaryOp::Not => Some((value == 0) as i32),
+        ExprKind::Unary { operator, operand } => match operator {
+            UnaryOp::Negate => {
+                // `-2147483648` is a legal i32 constant even though the
+                // positive literal alone is out of range, so literal operands
+                // are parsed wide before negating. Non-literal operands have
+                // already folded to i32 and negate with wrapping semantics.
+                if let ExprKind::Literal(Literal::Integer(text)) = &operand.kind {
+                    let wide = parse_integer_wide(text)?;
+                    return i32::try_from(wide.checked_neg()?).ok();
+                }
+                Some(eval_const(operand)?.wrapping_neg())
             }
-        }
+            UnaryOp::Not => Some((eval_const(operand)? == 0) as i32),
+        },
         ExprKind::Binary {
             operator,
             left,
@@ -706,6 +744,45 @@ mod tests {
             })
     }
 
+    /// Locates an external tool, trying direct execution first and then the
+    /// Windows `where.exe` + `cmd /c` route for `.cmd` shims. Returns the
+    /// command prefix (program plus any wrapper arguments).
+    fn tool_command(candidates: &[&str]) -> Option<Vec<String>> {
+        let mut attempts: Vec<Vec<String>> = candidates
+            .iter()
+            .map(|candidate| vec![(*candidate).to_owned()])
+            .collect();
+        if let Some(first) = candidates.first() {
+            if let Ok(output) = Command::new("where.exe").arg(first).output() {
+                if output.status.success() {
+                    for line in String::from_utf8_lossy(&output.stdout).lines() {
+                        let path = line.trim();
+                        if path.is_empty() {
+                            continue;
+                        }
+                        attempts.push(vec![path.to_owned()]);
+                        attempts.push(vec!["cmd".to_owned(), "/c".to_owned(), path.to_owned()]);
+                    }
+                }
+            }
+        }
+        attempts.into_iter().find(|prefix| {
+            Command::new(&prefix[0])
+                .args(&prefix[1..])
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        })
+    }
+
+    fn wat2wasm_command() -> Option<Vec<String>> {
+        tool_command(&["wat2wasm", "wat2wasm.cmd", "wat2wasm.bat"])
+    }
+
+    fn node_command() -> Option<Vec<String>> {
+        tool_command(&["node", "node.exe"])
+    }
+
     const MAIN_ONLY: &str = "module app.wasm\nfn main() -> i32 { return 6 * 7 }";
 
     #[test]
@@ -849,10 +926,15 @@ mod tests {
         for reserved in ["astra_alloc", "astra_print", "astra_main", "wasi_fd_write"] {
             let mut module = build_module(MAIN_ONLY);
             named_function_mut(&mut module, "main").expect("main").name = reserved.to_owned();
-            // Renaming main removes the entry point; either rejection is a
-            // stable NS8001, but it must name the reserved identifier first.
+            // Renaming main removes the entry point, but the reserved-name
+            // check runs first and must name the reserved identifier.
             let error = rejection(&module);
             assert_eq!(error.code, "NS8001");
+            assert!(
+                error.message.contains("reserved runtime/import name"),
+                "{reserved}: {}",
+                error.message
+            );
         }
         let mut duplicate = build_module(
             "module app.wasm\nfn dup() -> i32 { return 1 }\nfn main() -> i32 { return 0 }",
@@ -958,6 +1040,19 @@ mod tests {
             assert_main_constant(&generated, expected, body);
         }
 
+        // The public boundary may carry `-(literal)` where the positive
+        // literal alone is outside i32; only the negated value must fit.
+        let mut module = build_module(MAIN_ONLY);
+        set_main_return(
+            &mut module,
+            expr(ExprKind::Unary {
+                operator: UnaryOp::Negate,
+                operand: Box::new(integer("2147483648")),
+            }),
+        );
+        let generated = generate(&module, Target::Web).expect("emit");
+        assert_main_constant(&generated, "-2147483648", "boundary -2147483648");
+
         // Source `not` yields a boolean in the checker; the public boundary may
         // still carry a `Not` node folded to an integer constant.
         let mut not_module = build_module(MAIN_ONLY);
@@ -1018,6 +1113,38 @@ mod tests {
             let error = rejection(&module);
             assert_eq!(error.code, "NS8001", "literal {text} must be rejected");
         }
+    }
+
+    #[test]
+    fn malformed_and_out_of_negation_range_constants_are_rejected() {
+        // Radix prefixes the language does not lex (octal), prefixes with no
+        // digits, and trailing garbage are all rejected rather than guessed at.
+        for text in ["0o17", "0x", "0X", "0b", "0B", "12abc", "0xg"] {
+            let mut module = build_module(MAIN_ONLY);
+            set_main_return(&mut module, integer(text));
+            let error = rejection(&module);
+            assert_eq!(error.code, "NS8001", "literal {text} must be rejected");
+        }
+        // Float literals are never i32 constants, even at the public boundary.
+        let mut module = build_module(MAIN_ONLY);
+        set_main_return(
+            &mut module,
+            expr(ExprKind::Literal(Literal::Float("1.5".to_owned()))),
+        );
+        let error = rejection(&module);
+        assert_eq!(error.code, "NS8001");
+        // `-2147483649` is outside i32 even after negation, while
+        // `-2147483648` is accepted (covered by the legal-forms test).
+        let mut module = build_module(MAIN_ONLY);
+        set_main_return(
+            &mut module,
+            expr(ExprKind::Unary {
+                operator: UnaryOp::Negate,
+                operand: Box::new(integer("2147483649")),
+            }),
+        );
+        let error = rejection(&module);
+        assert_eq!(error.code, "NS8001");
     }
 
     #[test]

@@ -80,6 +80,38 @@ fn inference_only_name(expression: &Expr) -> Option<&str> {
     }
 }
 
+/// The runtime namespace injected by the prelude. User declarations (and
+/// required foreign namespaces) may never claim it: reopening or reassigning
+/// `AstraRT` would break every helper call in the emitted program.
+const RESERVED_RUNTIME_NAMESPACE: &str = "AstraRT";
+
+/// The checked type of an inference-only surface expression. `Task`,
+/// `Channel`, `Ptr`, and `Region` have no Ruby representation, so any
+/// expression whose inferred type is one of them is rejected even when it
+/// never appears in a type annotation.
+fn inference_only_sem_type(ty: &astra_core::types::Type) -> Option<&str> {
+    match ty {
+        astra_core::types::Type::Named(name, _) if is_inference_only_type(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// Whether a declared type mentions the `Option`/`Result` wrappers. A foreign
+/// host returns raw Ruby values, so a wrapper-typed signature cannot be
+/// marshalled and is rejected instead of silently mismatched at the call site.
+fn mentions_wrapper(ty: &Type) -> bool {
+    match &ty.kind {
+        TypeKind::Path(path) => path
+            .segments
+            .iter()
+            .any(|segment| segment == "Option" || segment == "Result"),
+        TypeKind::Array(inner) | TypeKind::FixedArray(inner, _) => mentions_wrapper(inner),
+        TypeKind::Map(key, value) => mentions_wrapper(key) || mentions_wrapper(value),
+        TypeKind::Tuple(elements) => elements.iter().any(mentions_wrapper),
+        TypeKind::Function { .. } | TypeKind::Unit => false,
+    }
+}
+
 /// Sanitizes a source identifier into a legal Ruby local/method spelling.
 /// Unicode letters are preserved; an uppercase-leading name is lowered (Ruby
 /// would otherwise read it as a constant), and the reserved temporary prefix
@@ -670,9 +702,25 @@ impl<'a> Emitter<'a> {
     }
 
     fn expression(&mut self, expression: &Expr) -> String {
+        // `Task`, `Channel`, `Ptr`, and `Region` have no Ruby representation,
+        // so an expression whose *inferred* type is one of them is rejected
+        // even when it never spells the type name (the identifier forms are
+        // also covered in the `Member` and `Call` arms below).
+        // `Spawn` has its own specific diagnostic below, so let it through here
+        // rather than pre-empting it with the generic Task-type rejection.
+        let skip_inference_check = matches!(expression.kind, ExprKind::Spawn { .. });
+        if let Some(name) = (!skip_inference_check)
+            .then(|| self.type_of(expression))
+            .flatten()
+            .and_then(|ty| inference_only_sem_type(&ty).map(str::to_owned))
+        {
+            return self.reject(
+                "NS8001",
+                format!("type '{name}' is not supported by the Ruby backend first slice"),
+            );
+        }
         match &expression.kind {
             ExprKind::Literal(literal) => self.literal(literal),
-            ExprKind::Identifier(name) if name == "None" => "AstraRT::Option.none".to_owned(),
             ExprKind::Identifier(name) if name == "None" => "AstraRT::Option.none".to_owned(),
             ExprKind::Identifier(name) => self.names.local(name),
             ExprKind::Unary { operator, operand } => {
@@ -1478,11 +1526,39 @@ impl<'a> Emitter<'a> {
                     );
                     return String::new();
                 }
+                // The prelude namespace must stay behind the runtime: reopening
+                // or reassigning it would break every helper call.
+                if declaration.name == RESERVED_RUNTIME_NAMESPACE {
+                    self.reject(
+                        "NS8021",
+                        format!(
+                            "foreign module '{RESERVED_RUNTIME_NAMESPACE}' collides with the \
+                             generated Ruby runtime namespace"
+                        ),
+                    );
+                    return String::new();
+                }
                 // A required Ruby namespace already exposes module functions;
                 // wrapping them in another module would either shadow the gem
                 // or recurse into itself. Emit only the require and let call
                 // sites address the loaded namespace directly.
                 for function in &declaration.functions {
+                    // A foreign host returns raw Ruby values, so a wrapper-typed
+                    // signature cannot be marshalled: reject instead of
+                    // silently mismatching at the call site.
+                    if function.return_type.as_ref().is_some_and(mentions_wrapper)
+                        || function
+                            .parameters
+                            .iter()
+                            .any(|parameter| mentions_wrapper(&parameter.ty))
+                    {
+                        self.reject(
+                            "NS8021",
+                            "foreign module signatures may not return Option/Result values in \
+                             the Ruby backend first slice",
+                        );
+                        return String::new();
+                    }
                     self.check_type_opt(&function.return_type);
                     for parameter in &function.parameters {
                         self.check_type(&parameter.ty);

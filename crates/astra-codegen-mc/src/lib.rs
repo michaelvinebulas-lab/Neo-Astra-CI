@@ -11,15 +11,21 @@
 //!   there is no header and no symbol table, so concatenating several function
 //!   bodies would produce bytes with no way to locate an entry point. Modules
 //!   with anything other than exactly one function are rejected with `NS8001`
-//!   until a real object format with symbol offsets exists. Textual listings
-//!   may still contain several functions.
+//!   there; [`emit_elf_object`] below is the layout that carries symbol offsets
+//!   for multi-function modules. Textual listings may still contain several
+//!   functions.
 //! * The target triples are ISA-only (`*-unknown-none`) because the emitted
 //!   bytes are not tied to any OS ABI. The descriptions match the emitted
 //!   encodings: x86-64 uses `mov eax, imm32; ret` (`rax`), AArch64 uses
 //!   `movz w0, #imm` / `movn w0, #imm` for 16-bit immediates and
 //!   `movz w0, #low16` + `movk w0, #high16, lsl #16` for wider constants,
 //!   followed by `ret`; writing `w0` zero-extends into `x0`, which is the
-//!   AArch64 integer return register for the i32-only slice.
+//!   AArch64 integer return register for the i32-only slice. `MOVN` is used
+//!   only for negatives whose magnitude fits in `imm16 + 1` (i.e. down to
+//!   `-65536`); wider negatives go through the `MOVZ`+`MOVK` path so the
+//!   encoding rules above stay exact. `Target::return_register()` names the
+//!   register those encodings actually write, and the byte-exact tests pin
+//!   every boundary immediate.
 //! * Two object layouts exist: `emit_object` returns the **raw instruction
 //!   bytes** of exactly one function (no header, no symbol table, so
 //!   multi-function modules are rejected there), while `emit_elf_object`
@@ -64,6 +70,11 @@ impl Target {
 
     /// Every integer register in the ISA (x86-64 has 16 GPRs; AArch64 has
     /// 31, with `x31` reserved as the zero register / stack pointer).
+    ///
+    /// AArch64 lists the 64-bit `xN` spellings; the emitted return sequence
+    /// writes `w0`, the 32-bit view of `x0`, so
+    /// `integer_registers().contains(&"x0")` holds for the register
+    /// [`return_register`](Self::return_register) reports.
     #[must_use]
     pub fn integer_registers(self) -> &'static [&'static str] {
         match self {
@@ -326,6 +337,39 @@ fn require_i32(value: i64, function: &str, context: &str) -> Result<i64, Backend
 }
 
 /// Lowers the constant-integer function slice from the checked AST.
+///
+/// # Integer policy is unobservable for pure constants
+///
+/// This backend folds only pure constant expressions and uses checked
+/// arithmetic to do it, so no integer policy (wrapping, safe-checked,
+/// arbitrary precision) can change the result: the fold either yields the
+/// unique mathematical value or the whole function is rejected. Every
+/// expression whose result would *depend* on the policy — overflow,
+/// division/remainder by zero, out-of-range shifts, and the `*Wrap`
+/// operators — is rejected with `NS8001` instead of being folded, and no
+/// policy parameter is threaded through this backend. Non-constant
+/// expressions are rejected with the same code, so a program that compiles
+/// here produces the same bytes under every policy.
+///
+/// ```
+/// use astra_codegen_mc::lower;
+///
+/// // Policy-dependent folding is rejected rather than resolved one way.
+/// let overflow = astra_core::parser::parse(
+///     "module app.mc\nfn f() -> i32 { return 9223372036854775807 + 1 }",
+/// )
+/// .expect("parse");
+/// assert_eq!(lower(&overflow).expect_err("no policy to apply").code, "NS8001");
+///
+/// // A policy-independent constant folds identically under every policy.
+/// let plain = astra_core::parser::parse("module app.mc\nfn f() -> i32 { return 2 * 3 + 4 }")
+///     .expect("parse");
+/// let ir = lower(&plain).expect("foldable");
+/// assert!(ir.functions[0]
+///     .instructions
+///     .iter()
+///     .any(|inst| matches!(inst, astra_codegen_mc::Inst::Const { value: 10, .. })));
+/// ```
 pub fn lower(module: &astra_core::ast::Module) -> Result<ModuleIr, BackendError> {
     let mut functions = Vec::new();
     for item in &module.items {
@@ -506,7 +550,7 @@ fn format_value(value: &Value) -> String {
 ///
 /// The artifact is a raw byte stream without a symbol table, so only exactly
 /// one function can be emitted; multi-function modules are rejected with
-/// `NS8001` until an object format with symbol offsets is implemented. Use
+/// `NS8001` because their entry points would be unlocatable. Use
 /// [`emit_elf_object`] for modules that need a symbol table.
 pub fn emit_object(module: &ModuleIr, target: Target) -> Result<Vec<u8>, BackendError> {
     verify(module)?;
@@ -866,6 +910,105 @@ mod tests {
         assert_eq!(Target::AArch64.integer_registers().len(), 31);
         assert!(Target::X86_64.integer_registers().contains(&"rsp"));
         assert!(Target::AArch64.integer_registers().contains(&"x30"));
+        // The AArch64 return register is the 32-bit view of a listed register.
+        assert!(Target::AArch64.integer_registers().contains(&"x0"));
+        assert!(Target::X86_64.integer_registers().contains(&"rax"));
+    }
+
+    /// The documented `return_register()` must be the register the emitted
+    /// bytes actually write: `mov eax, imm32` on x86-64 (`eax` is the low
+    /// half of `rax`) and `sf=0`/`Rt=0` on every AArch64 `MOVx` (`w0`).
+    #[test]
+    fn return_register_matches_the_emitted_encoding() {
+        for source in [
+            "module app.mc\nfn answer() -> i32 { return 42 }",
+            "module app.mc\nfn answer() -> i32 { return -42 }",
+            "module app.mc\nfn answer() -> i32 { return 70000 }",
+        ] {
+            let ir = module(source);
+
+            // x86-64: opcode B8..BF is `mov r32, imm32` with rd in bits 0-2;
+            // no REX prefix is emitted, so rd == 0 means `eax`.
+            let x86 = emit_object(&ir, Target::X86_64).expect("x86_64 object");
+            assert_eq!(x86.last(), Some(&0xC3), "must end with ret");
+            let rd = x86[0].wrapping_sub(0xB8);
+            assert!(rd < 8, "expected mov r32, imm32, got {:#04x}", x86[0]);
+            assert_eq!(rd, 0, "the encoding must write eax/rax");
+            assert!(Target::X86_64.integer_registers().contains(&"rax"));
+
+            // AArch64: every MOVx before `ret` must carry sf=0 (32-bit
+            // w-form) and Rt=0 (w0), and `ret` is the fixed 0xD65F03C0.
+            let arm = emit_object(&ir, Target::AArch64).expect("aarch64 object");
+            let (body, ret) = arm.split_last_chunk::<4>().expect("ret terminator");
+            assert_eq!(
+                u32::from_le_bytes(*ret),
+                0xD65F_03C0,
+                "must end with ret (which reads x30)"
+            );
+            for chunk in body.as_chunks::<4>().0 {
+                let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                assert_eq!(
+                    word >> 31,
+                    0,
+                    "sf=0 (bit 31) selects the w-form: {word:#010x}"
+                );
+                assert_eq!(
+                    word & 0x1F,
+                    0,
+                    "Rt=0 selects w0, the documented return register: {word:#010x}"
+                );
+            }
+            assert!(Target::AArch64.integer_registers().contains(&"x0"));
+        }
+    }
+
+    /// Byte-exact goldens for every immediate-encoding boundary: MOVZ vs MOVN
+    /// vs MOVZ+MOVK on AArch64, `mov eax,imm32` on x86-64.
+    #[test]
+    fn encoding_boundaries_are_byte_exact() {
+        let ret = [0xC0, 0x03, 0x5F, 0xD6];
+        let cases: &[(i32, [u8; 4])] = &[
+            (i16::MAX as i32, [0xE0, 0xFF, 0x8F, 0x52]), // movz w0, #32767
+            (32768, [0x00, 0x00, 0x90, 0x52]),           // movz w0, #32768
+            (65535, [0xE0, 0xFF, 0x9F, 0x52]),           // movz w0, #65535
+            (65536, [0x00, 0x00, 0x80, 0x52]),           // movz w0, #0 ...
+            (i32::MAX, [0xE0, 0xFF, 0x9F, 0x52]),        // ... then movk #0x7FFF, lsl #16
+            (i16::MIN as i32, [0xE0, 0xFF, 0x8F, 0x12]), // movn w0, #32767
+            (-65536, [0xE0, 0xFF, 0x9F, 0x12]),          // movn w0, #65535
+            (-65537, [0xE0, 0xFF, 0x9F, 0x52]),          // movz w0, #0xFFFF ...
+            (i32::MIN, [0x00, 0x00, 0x80, 0x52]),        // movz w0, #0 ...
+        ];
+        let movk: &[(i32, [u8; 4])] = &[
+            (65536, [0x20, 0x00, 0xA0, 0x72]),    // movk w0, #1, lsl #16
+            (i32::MAX, [0xE0, 0xFF, 0xAF, 0x72]), // movk w0, #0x7FFF, lsl #16
+            (-65537, [0xC0, 0xFF, 0xBF, 0x72]),   // movk w0, #0xFFFE, lsl #16
+            (i32::MIN, [0x00, 0x00, 0xB0, 0x72]), // movk w0, #0x8000, lsl #16
+        ];
+        for &(value, first) in cases {
+            let ir = module(&format!(
+                "module app.mc\nfn answer() -> i32 {{ return {value} }}"
+            ));
+            // x86-64 always materialises the constant as mov eax,imm32.
+            let mut x86 = vec![0xB8];
+            x86.extend_from_slice(&value.to_le_bytes());
+            x86.push(0xC3);
+            assert_eq!(
+                emit_object(&ir, Target::X86_64).expect("x86_64 object"),
+                x86,
+                "x86_64 bytes for {value}"
+            );
+
+            // AArch64: first instruction, then any MOVK, then ret.
+            let arm = emit_object(&ir, Target::AArch64).expect("aarch64 object");
+            let expected = movk
+                .iter()
+                .find(|(candidate, _)| *candidate == value)
+                .map_or_else(
+                    || [first, ret].concat(),
+                    |(_, second)| [first, *second, ret].concat(),
+                );
+            assert_eq!(arm, expected, "aarch64 bytes for {value}");
+        }
     }
 
     #[test]
