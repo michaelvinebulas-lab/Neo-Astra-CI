@@ -13,3 +13,12 @@ export {
   type TypeScriptTranspileOutcome,
   type TypeScriptTranspiler,
 } from "./generate.js";
+export {
+  FreshNames,
+  IDENTIFIER,
+  encodeJsName,
+  isSafeJsIdentifier,
+  jsName,
+  jsTypeName,
+  RUNTIME_RESERVED,
+} from "./names.js";

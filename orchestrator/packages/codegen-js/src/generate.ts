@@ -34,6 +34,16 @@ import {
   typeTag,
   variantOf,
 } from "./ir.js";
+import { FreshNames, IDENTIFIER, RUNTIME_RESERVED, jsName, jsTypeName } from "./names.js";
+
+export {
+  FreshNames,
+  IDENTIFIER,
+  jsName,
+  jsTypeName,
+  isSafeJsIdentifier,
+  encodeJsName,
+} from "./names.js";
 
 /** One JavaScript backend diagnostic. */
 export interface CodegenDiagnostic {
@@ -99,58 +109,6 @@ export class CodegenRequestError extends Error {
     this.name = "CodegenRequestError";
   }
 }
-
-const JS_RESERVED = new Set([
-  "await",
-  "break",
-  "case",
-  "catch",
-  "class",
-  "const",
-  "continue",
-  "debugger",
-  "default",
-  "delete",
-  "do",
-  "else",
-  "enum",
-  "export",
-  "extends",
-  "false",
-  "finally",
-  "for",
-  "function",
-  "if",
-  "implements",
-  "import",
-  "in",
-  "instanceof",
-  "interface",
-  "let",
-  "new",
-  "null",
-  "package",
-  "private",
-  "protected",
-  "public",
-  "return",
-  "static",
-  "super",
-  "switch",
-  "this",
-  "throw",
-  "true",
-  "try",
-  "typeof",
-  "undefined",
-  "var",
-  "void",
-  "while",
-  "with",
-  "yield",
-]);
-
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 const HELPER_ORDER = [
   "panic",
@@ -1500,6 +1458,8 @@ class JavaScriptGenerator {
   private readonly reported = new Set<string>();
   private readonly moduleName: string;
   private readonly scriptImports: string[] = [];
+  /** Fresh, collision-free aliases for script-block namespace imports. */
+  private readonly scriptAliases = new FreshNames();
   private readonly foreignImports: string[] = [];
   /** Local JS binding for each manifest-mapped foreign function. */
   private readonly foreignBindings = new Map<string, string>();
@@ -1931,7 +1891,7 @@ class JavaScriptGenerator {
             ? this.astType(data.return_type ?? { kind: "Unit", span: item.span }, item.span)
             : taggedResultType(
                 this.astType(data.return_type ?? { kind: "Unit", span: item.span }, item.span),
-                data.error_set.map((error) => jsName(error.segments[error.segments.length - 1] ?? "unknown")).join(" | "),
+                data.error_set.map((error) => jsTypeName(error.segments[error.segments.length - 1] ?? "unknown")).join(" | "),
               );
         lines.push(
           `declare function ${jsName(data.name)}${typeParameters}(${parameters}): ${returnType};`,
@@ -1985,13 +1945,30 @@ class JavaScriptGenerator {
     switch (variantOf(declaration)) {
       case "Function":
         return this.emitFunction(structPayload(declaration, "Function"));
-      case "Struct":
-        return this.emitStruct(structPayload(declaration, "Struct"));
-      case "Enum":
-        return this.emitEnum(structPayload(declaration, "Enum"));
+      case "Struct": {
+        const structData = structPayload<StructDecl>(declaration, "Struct");
+        if (RUNTIME_RESERVED.has(structData.name)) {
+          this.unsupported(item.span, `Type name '${structData.name}' collides with a generated runtime type.`);
+          return "";
+        }
+        return this.emitStruct(structData);
+      }
+      case "Enum": {
+        const enumData = structPayload<EnumDecl>(declaration, "Enum");
+        if (RUNTIME_RESERVED.has(enumData.name)) {
+          this.unsupported(item.span, `Type name '${enumData.name}' collides with a generated runtime type.`);
+          return "";
+        }
+        return this.emitEnum(enumData);
+      }
       case "Constant":
         return this.emitConstant(structPayload(declaration, "Constant"));
       case "TypeAlias": {
+        const aliasData = structPayload<TypeAliasDecl>(declaration, "TypeAlias");
+        if (RUNTIME_RESERVED.has(aliasData.name)) {
+          this.unsupported(item.span, `Type name '${aliasData.name}' collides with a generated runtime type.`);
+          return "";
+        }
         if (!this.isTs) {
           return "";
         }
@@ -2041,7 +2018,7 @@ class JavaScriptGenerator {
       ? taggedResultType(
           this.astType(declaration.return_type ?? null, span),
           (declaration.error_set ?? [])
-            .map((error) => jsName(error.segments[error.segments.length - 1] ?? "unknown"))
+            .map((error) => jsTypeName(error.segments[error.segments.length - 1] ?? "unknown"))
             .join(" | "),
         )
       : this.astType(declaration.return_type ?? null, span);
@@ -2362,7 +2339,10 @@ class JavaScriptGenerator {
 
     const artifactPath = scriptArtifactPath(this.ir.path, block.name);
     const artifactFile = artifactPath.split("/").pop() ?? artifactPath;
-    const alias = `$script_${block.name}`;
+    // IR names are never interpolated into generated source directly. The
+    // block name is reduced to a plain identifier, then a fresh numeric
+    // suffix keeps the namespace import alias collision-free.
+    const alias = this.scriptAliases.fresh(`$script_${jsName(block.name)}`);
     this.scriptImports.push(
       `import * as ${alias} from ${JSON.stringify(`./${artifactFile}`)};`,
     );
@@ -2428,7 +2408,7 @@ class JavaScriptGenerator {
     const returnAnnotation = fallible
       ? taggedResultType(
           this.astType(returnType ?? null, exported.span),
-          jsName(scriptErrorTypeName(exported.error_set[0])),
+          jsTypeName(scriptErrorTypeName(exported.error_set[0])),
         )
       : this.astType(returnType ?? null, exported.span);
     const typedSignature = this.isTs
@@ -2511,7 +2491,7 @@ class JavaScriptGenerator {
               : typeof firstError === "string"
                 ? [firstError]
                 : ["FfiError"];
-          const errorName = jsName(String(errorSegments[errorSegments.length - 1] ?? "FfiError"));
+          const errorName = jsTypeName(String(errorSegments[errorSegments.length - 1] ?? "FfiError"));
           this.foreignErrors.set(key, errorName);
         }
       }
@@ -3129,8 +3109,16 @@ class JavaScriptGenerator {
   private emitLiteral(literal: Literal, span: Span): string {
     switch (variantOf(literal)) {
       case "Integer": {
-        const raw = payloadOf(literal);
-        const value = stripIntegerSuffix(String(raw));
+        const original = String(payloadOf(literal));
+        const value = stripIntegerSuffix(original);
+        if (!INTEGER_LITERAL.test(value)) {
+          this.diagnostic(
+            "NS8002",
+            `Malformed IR integer literal '${literalPreview(original)}'.`,
+            span,
+          );
+          return "0";
+        }
         const type = this.typeAt(span);
         if (type !== undefined) {
           const tag = typeTag(type);
@@ -3144,7 +3132,17 @@ class JavaScriptGenerator {
         return value;
       }
       case "Float": {
-        const raw = stripFloatSuffix(String(payloadOf(literal)));
+        const original = String(payloadOf(literal));
+        const raw = stripFloatSuffix(original);
+        if (!FLOAT_LITERAL.test(raw)) {
+          this.diagnostic(
+            "NS8002",
+            `Malformed IR float literal '${literalPreview(original)}'.`,
+            span,
+          );
+          this.useHelper("float");
+          return "$float(0)";
+        }
         const type = this.typeAt(span);
         this.useHelper("float");
         if (type !== undefined && typeTag(type) === "F32") {
@@ -3156,6 +3154,13 @@ class JavaScriptGenerator {
         return JSON.stringify(payloadOf(literal));
       case "Bytes": {
         const bytes = payloadOf(literal) as readonly number[];
+        if (
+          !Array.isArray(bytes) ||
+          bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)
+        ) {
+          this.diagnostic("NS8002", "Malformed IR byte literal payload.", span);
+          return "new Uint8Array([])";
+        }
         return `new Uint8Array([${bytes.join(", ")}])`;
       }
       case "Character":
@@ -4574,8 +4579,8 @@ function astTypeToTs(
           return "unknown";
         default:
           return argumentsText.length === 0
-            ? jsName(name)
-            : `${jsName(name)}<${argumentsText.join(", ")}>`;
+            ? jsTypeName(name)
+            : `${jsTypeName(name)}<${argumentsText.join(", ")}>`;
       }
     }
     default:
@@ -4714,11 +4719,11 @@ function semanticTypeToTs(
         return `AstraTask<${argumentsText[0]}>`;
       }
       return argumentsText.length === 0
-        ? jsName(name)
-        : `${jsName(name)}<${argumentsText.join(", ")}>`;
+        ? jsTypeName(name)
+        : `${jsTypeName(name)}<${argumentsText.join(", ")}>`;
     }
     case "Generic":
-      return jsName(payload as string);
+      return jsTypeName(payload as string);
     default:
       return "unknown";
   }
@@ -4832,7 +4837,10 @@ function declarationParameters(typeParameters: readonly string[]): string {
 }
 
 function scriptArtifactPath(modulePath: string, name: string): string {
-  return `${modulePath.replace(/\.ns$/i, "")}.${name}.js`;
+  // A script block name also becomes a path segment, so it must not be able
+  // to inject separators or `..` into the artifact path. The same escaping
+  // boundary used for identifiers keeps the stem safe and collision-free.
+  return `${modulePath.replace(/\.ns$/i, "")}.${jsName(name)}.js`;
 }
 
 function scriptDeclarations(
@@ -4927,7 +4935,7 @@ function createScriptSourceMap(
   sourceText: string,
   bodySpan: Span,
 ): string {
-  const headerLines = 2;
+  const headerLines = 0;
   const bodyStartLine = lineAt(sourceText, bodySpan.start);
   const sourceLineCount = sourceText.split("\n").length;
   const generatedLines = code.split("\n");
@@ -4987,7 +4995,7 @@ function composeTranspiledScriptSourceMap(
   if (!isRecord(parsed) || typeof parsed["mappings"] !== "string") {
     return undefined;
   }
-  const headerLines = 2;
+  const headerLines = 0;
   const mappings = `${";".repeat(headerLines)}${parsed["mappings"]}`;
   const names = Array.isArray(parsed["names"])
     ? parsed["names"].filter((name): name is string => typeof name === "string")
@@ -5009,13 +5017,23 @@ function createSourceMap(
 ): string {
   const mappedLines = new Map<number, number>();
   let searchFrom = 0;
+  let lineScanPos = 0;
+  let generatedLine = 0;
   for (const anchor of anchors) {
     const index = code.indexOf(anchor.text, searchFrom);
     if (index < 0) {
       continue;
     }
+    // Anchors are found in monotonically increasing order, so count only the
+    // newlines between the previous anchor and this one. Scanning from offset
+    // zero for every anchor made source-map generation quadratic.
+    for (let offset = lineScanPos; offset < index; offset += 1) {
+      if (code[offset] === "\n") {
+        generatedLine += 1;
+      }
+    }
+    lineScanPos = index;
     searchFrom = index + anchor.text.length;
-    const generatedLine = lineAt(code, index);
     if (!mappedLines.has(generatedLine)) {
       mappedLines.set(generatedLine, lineAt(sourceText, anchor.span.start));
     }
@@ -5137,11 +5155,18 @@ function stripFloatSuffix(value: string): string {
   return stripUnderscores(stripSuffix(value, FLOAT_SUFFIXES));
 }
 
-function jsName(name: string): string {
-  if (IDENTIFIER.test(name) && !JS_RESERVED.has(name)) {
-    return name;
-  }
-  return `${name}$`;
+/**
+ * Numeric payloads come from serialized IR. Only canonical numeric spellings
+ * are allowed through to generated source; anything else is a malformed IR
+ * payload and is reported instead of being concatenated into JavaScript.
+ */
+const INTEGER_LITERAL =
+  /^(?:[+-]?0[xX][0-9a-fA-F]+|[+-]?0[bB][01]+|[+-]?(?:0|[1-9][0-9]*))$/;
+const FLOAT_LITERAL =
+  /^[+-]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+)$/;
+
+function literalPreview(value: string): string {
+  return value.length <= 120 ? value : `${value.slice(0, 120)}...`;
 }
 
 function exportName(name: string): string {

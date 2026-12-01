@@ -51,6 +51,29 @@ export function pinnedTypeScriptVersionError(
 }
 
 /**
+ * Reads the version reported by a TypeScript compiler binary itself.
+ *
+ * `ASTRA_TSC_BIN` overrides which executable is run, so the package version
+ * found on disk must never vouch for that binary. Always asking the executable
+ * closes the override bypass where a pinned `typescript/package.json` allowed
+ * an arbitrary binary to be used unchecked.
+ */
+export function typeScriptCompilerVersion(binaryPath: string): string | undefined {
+  const version = spawnSync(binaryPath, ["--version"], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 10000,
+    maxBuffer: 1024 * 1024,
+  });
+  if (version.status !== 0) {
+    return undefined;
+  }
+  const firstLine = (version.stdout ?? "").split(/\r?\n/, 1)[0]?.trim() ?? "";
+  const normalized = firstLine.replace(/^(?:Version|tsc)\s+/i, "").trim();
+  return normalized.length === 0 ? undefined : normalized;
+}
+
+/**
  * Resolves the pinned TypeScript native compiler.
  *
  * TypeScript 7 ships the compiler as a platform binary
@@ -59,7 +82,7 @@ export function pinnedTypeScriptVersionError(
  * resolves the optional platform package from `node_modules`. Neither path
  * needs a Node launcher, so `@script:ts` works in the compiled CLI.
  */
-function resolveNativeTypeScript():
+export function resolveNativeTypeScript():
   | { readonly path: string; readonly error?: undefined }
   | { readonly path?: undefined; readonly error: string } {
   const executable = process.platform === "win32" ? "tsc.exe" : "tsc";
@@ -104,15 +127,14 @@ function resolveNativeTypeScript():
   }
   if (explicit !== undefined && explicit.length > 0) {
     tscPath = explicit;
+    // The override selects the executable that will actually run. Verify its
+    // own --version output even when a matching package.json is installed,
+    // otherwise a pinned package could certify an arbitrary binary.
+    installedVersion = typeScriptCompilerVersion(explicit);
     if (installedVersion === undefined) {
-      const version = spawnSync(explicit, ["--version"], {
-        encoding: "utf8",
-        windowsHide: true,
-      });
-      installedVersion =
-        version.status === 0
-          ? (version.stdout.trim().replace(/^Version\s+/i, "") || undefined)
-          : undefined;
+      return {
+        error: `unable to determine the version of ASTRA_TSC_BIN '${explicit}'; the pinned TypeScript compiler (typescript@${PINNED_TYPESCRIPT_VERSION}) requires a version check`,
+      };
     }
   }
 
@@ -175,7 +197,13 @@ export function transpileTypeScriptBody(
         outDir,
         "script.ts",
       ],
-      { cwd: directory, encoding: "utf8" },
+      {
+        cwd: directory,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 30000,
+        maxBuffer: 32 * 1024 * 1024,
+      },
     );
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
     const diagnostics = output

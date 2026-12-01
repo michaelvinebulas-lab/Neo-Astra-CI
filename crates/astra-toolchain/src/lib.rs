@@ -2,3 +2,4 @@
 pub mod install;
 pub mod pinned;
 pub mod policy;
+pub mod rust;

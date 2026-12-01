@@ -13,7 +13,8 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "clean": "tsc -b --clean"
+    "clean": "tsc -b --clean",
+    "test": "tsc -b && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@neo-astra/codegen-js": "1.3.0",

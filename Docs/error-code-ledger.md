@@ -212,9 +212,11 @@ Within `NS`, the second digit is the phase:
 | `NS8027` | Order-dependent use of an unspecified query iteration order (edition 0.3) |
 | `NS8028` | Undeclared dynamic query forces unsupported parallel scheduling (edition 0.3) |
 | `NS8029` | Type cannot satisfy the `@repr(c)` layout contract (edition 0.3) |
+| `NS8030` | A cross-module call to a generic function is unsupported by the C backend first slice |
+| `NS8031` | Duplicate script export symbol or `@export_as` symbol across the artifact |
 | `NS8099` | `Never` appears as a stored type, which the C backend cannot emit |
 
-Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8030`–`NS8098`.
+Unallocated: `NS8005`–`NS8010`, `NS8013`–`NS8016`, `NS8023`, `NS8032`–`NS8098`.
 
 ---
 

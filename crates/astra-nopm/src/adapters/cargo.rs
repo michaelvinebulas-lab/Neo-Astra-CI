@@ -218,3 +218,51 @@ fn string_field(value: &serde_json::Map<String, Value>, key: &str) -> Option<Str
         .filter(|entry| !entry.is_empty())
         .map(str::to_owned)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_cargo_package;
+    use crate::http::{HttpClient, HttpResponse};
+    use crate::package_id::{format_package_id, parse_package_id};
+
+    struct FakeRegistry;
+
+    impl HttpClient for FakeRegistry {
+        fn get(&self, url: &str, _headers: &[(&str, &str)]) -> Result<HttpResponse, String> {
+            let body = if url.ends_with("/dependencies") {
+                r#"{"dependencies":[]}"#
+            } else {
+                r#"{"version":{"num":"1.2.3","checksum":"abc123","yanked":false}}"#
+            };
+            Ok(HttpResponse {
+                status: 200,
+                body: body.as_bytes().to_vec(),
+            })
+        }
+    }
+
+    /// LS-RUST-07: the Cargo adapter records a checksum and never enables
+    /// lifecycle scripts, matching the Rust package boundary.
+    #[test]
+    fn cargo_adapter_records_integrity_and_disables_lifecycle_scripts() {
+        let id = parse_package_id("cargo:demo@1.2.3").expect("valid cargo id");
+        let resolution =
+            resolve_cargo_package(&id, "demo", &FakeRegistry, None).expect("resolution");
+        assert_eq!(
+            resolution.descriptor.integrity.as_deref(),
+            Some("sha256:abc123")
+        );
+        assert!(!resolution.descriptor.lifecycle_scripts);
+        assert_eq!(
+            format_package_id(&resolution.descriptor.id),
+            "cargo:demo@1.2.3"
+        );
+        assert!(
+            resolution
+                .descriptor
+                .resolved
+                .as_deref()
+                .is_some_and(|url| url.ends_with("/demo-1.2.3.crate"))
+        );
+    }
+}

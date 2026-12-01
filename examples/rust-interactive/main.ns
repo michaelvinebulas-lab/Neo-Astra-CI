@@ -1,0 +1,30 @@
+module app.interactive
+
+// Reads an integer from stdin and prints its factorial. No value is hard-coded.
+foreign module io {
+    fn read_int() -> i32 ! ParseIntError
+}
+
+fn factorial(n: i32) -> i32 {
+    let mut result = 1
+    let mut current = 2
+    while current <= n {
+        result = result * current
+        current = current + 1
+    }
+    return result
+}
+
+pub fn main() -> i32 {
+    println("Enter a number:")
+    let value = match io.read_int() {
+        Ok(parsed) => parsed
+        Err(_) => -1
+    }
+    if value < 0 {
+        println("invalid input")
+        return 1
+    }
+    println(factorial(value))
+    return 0
+}

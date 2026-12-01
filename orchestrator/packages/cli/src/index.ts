@@ -1550,7 +1550,7 @@ function runMigrate(args: readonly string[], cwd: string): number {
       process.stdout.write(`would migrate ${file.displayPath}\n`);
     }
 
-    if (changeEdition) {
+    if (changeEdition && !check && !dryRun && result.ok && result.changed) {
       const outcome = changeManifestEdition(file.path);
       if ("error" in outcome) {
         process.stderr.write(`astra: manifest edition: ${outcome.error}\n`);

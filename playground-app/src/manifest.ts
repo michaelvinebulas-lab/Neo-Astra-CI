@@ -53,7 +53,8 @@ export interface ManifestValidation {
 }
 
 export interface ProjectSettings {
-  readonly edition: "0.1" | "0.2";
+  /** Undefined when the manifest edition is missing or unrecognized. */
+  readonly edition: "0.1" | "0.2" | undefined;
   readonly target: string;
   readonly mode: "core" | "app" | "web" | "system" | undefined;
   readonly integerPolicy: "wrapping" | "safe-checked" | "arbitrary" | undefined;
@@ -79,7 +80,9 @@ export function projectSettings(validation: ManifestValidation): ProjectSettings
   const integerPolicy = readString(mathData?.["integers"]);
 
   return {
-    edition: edition === "0.2" ? "0.2" : "0.1",
+    // Never silently reinterpret an unknown edition as 0.1. Validation
+    // reports a stable NS9002 issue for unrecognized values.
+    edition: edition === "0.1" || edition === "0.2" ? edition : undefined,
     target: target ?? "js",
     mode:
       mode === "core" || mode === "app" || mode === "web" || mode === "system" ? mode : undefined,
@@ -469,6 +472,20 @@ export function validateManifestFiles(files: ReadonlyMap<string, string>): Manif
         );
       } else if (!allowed.has(key)) {
         issues.push(issue("NS9002", `Unknown key '${key}' in ${file}.`, file));
+      }
+    }
+
+    if (kind === "core") {
+      const packageData = readTable(data["package"]);
+      const edition = packageData?.["edition"];
+      if (edition !== undefined && edition !== "0.1" && edition !== "0.2") {
+        issues.push(
+          issue(
+            "NS9002",
+            `Unknown package edition '${String(edition)}' in ${file}; expected '0.1' or '0.2'.`,
+            file,
+          ),
+        );
       }
     }
 

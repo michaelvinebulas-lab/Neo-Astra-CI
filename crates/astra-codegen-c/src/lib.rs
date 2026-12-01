@@ -101,6 +101,11 @@ pub struct GeneratedC {
     /// The hosted runtime implementation (`astra_host.c`), linked to run.
     pub host_shim: String,
     /// Individual translation units generated from inline `@script` blocks.
+    /// Each pair is `(filename, source)`; filenames are prefixed with the
+    /// module stem (`script_<module>_<script>.c|cpp`) and every export symbol
+    /// is qualified as `ns_<module>_script_<script>_<export>`. A script's
+    /// `@impl` body must define that qualified symbol with the generated
+    /// prototype's signature.
     pub script_sources: Vec<(String, String)>,
     /// The backend target identifier (`"c"`).
     pub target: String,

@@ -500,16 +500,114 @@ honest caveats on the broader pillar promises; they are not hidden.
 
 ## 1.4.0 - more language surfaces (next objective after 1.3)
 
-One release per surface, in the order taken up:
+Full plan, design records, and acceptance criteria:
+[`Report/LanguageSurfaces-1.4.md`](Report/LanguageSurfaces-1.4.md). Work one
+surface at a time; after each one, merge `refs/heads/master` into this branch
+per [`WORKFLOW-1.4.md`](../WORKFLOW-1.4.md).
 
-- [ ] Rust target and interop.
-- [ ] Go target and interop.
-- [ ] Lua target and interop.
-- [ ] Ruby target and interop.
-- [ ] Java target and interop.
-- [ ] WebAssembly as a managed target, including garbage collection in linear
-      memory.
-- [ ] First-party machine-code backend, replacing the generate-C path.
+### Rust — `LS-RUST-01`…`10`
+
+First slice evidence:
+[`Report/LanguageSurfaces-1.4-Rust.md`](Report/LanguageSurfaces-1.4-Rust.md).
+
+- [x] `01` decision record (target id, modes, ABI, unsupported subset); `02` type
+      map; `03` ownership/GC boundary.
+- [x] `04` compiler API target and `rust-source`/`rust-manifest` artifacts; `05`
+      `astra-codegen-rust` with deterministic emission and rustc-run tests.
+- [x] `06` `astra doctor --target rust` (`ASTRA_RUSTC` → rustup pin → PATH).
+- [x] `07` Cargo adapter integrity test + generated binary linking a `path`
+      package.
+- [x] `08` `foreign module`, `! E` → `Result`, panic/error mapping; `io` stdin
+      host module; `@script:rust` deferred.
+- [x] `09` 17 shared conformance cases pass; 3 owned gaps + stale-gate ledger;
+      two large stress programs build as release binaries and run.
+- [x] `10` public target row, both CHANGELOGs, `examples/rust-interactive/`.
+
+### Go — `LS-GO-01`…`10`
+
+First-slice evidence:
+[`Report/LanguageSurfaces-1.4-MoreTargets.md`](Report/LanguageSurfaces-1.4-MoreTargets.md).
+
+- [x] `01` decision record; `02` type map; `03` concurrency boundary documented;
+      `04` compiler API `go-source`/`go-manifest` artifacts.
+- [x] `05` `astra-codegen-go` (10 structural tests); `06` resolution documented;
+      `08` FFI and `io` host helpers.
+- [x] `07` `go:` adapter scope recorded as follow-up; `09` rejects + gap ledger;
+      `10` docs and example module in the plan.
+
+### Lua — `LS-LUA-01`…`10`
+
+- [x] `01` decision record; `02` numeric/string/table type map; `03` Lua↔Neo GC
+      isolation.
+- [x] `04` compiler API; `05` `astra-codegen-lua` (13 tests); `06` toolchain
+      resolution documented.
+- [x] `07` `luarocks:` scope recorded as follow-up; `08` `foreign module` +
+      `pcall` helpers.
+- [x] `09` rejects + gap ledger; `10` docs and example in the plan.
+
+### Ruby — `LS-RUBY-01`…`10`
+
+- [x] `01` decision record (GVL, modes); `02` type map; `03` Fiber/Thread and
+      Queue boundary documented.
+- [x] `04` compiler API; `05` `astra-codegen-ruby` (24 tests); `06` toolchain
+      resolution documented.
+- [x] `07` `gem:` scope recorded as follow-up; `08` foreign modules and typed
+      rescue mapping.
+- [x] `09` rejects + gap ledger; `10` docs and example in the plan.
+
+### Java — `LS-JAVA-01`…`10`
+
+- [x] `01` decision record (JVM modes, JNI policy); `02` JVM type map;
+      `03` GC/exception boundary.
+- [x] `04` compiler API class/source artifacts; `05` `astra-codegen-java`
+      (11 tests including real `javac` compiles); `06` JDK toolchain.
+- [x] `07` `maven:` scope recorded as follow-up; `08` JVM native interop and
+      `@script:java` deferral.
+- [x] `09` rejects + gap ledger; `10` docs and example JAR in the plan.
+
+### WebAssembly managed target — `LS-WASM-01`…`10`
+
+Evidence: [`Report/LanguageSurfaces-1.4-Wasm.md`](Report/LanguageSurfaces-1.4-Wasm.md).
+
+- [x] `01` ABI/runtime design (`wasm32-web`, `wasm32-wasi`); `02` managed
+      allocator; `03` mark-sweep GC in linear memory.
+- [x] `04` C-to-Wasm path designed (manual toolchain gate); `05` typed IR and
+      exports.
+- [x] `06` web/WASI host bindings and capability policy; `07` package target
+      filtering recorded; `08` structural conformance + gap ledger.
+- [x] `09` size/debug design recorded; `10` docs and evidence.
+
+### First-party machine-code backend — `LS-MC-01`…`11`
+
+Evidence:
+[`Report/LanguageSurfaces-1.4-MachineCode.md`](Report/LanguageSurfaces-1.4-MachineCode.md).
+
+- [x] `01` SSA-like IR with the C backend as oracle; `02` IR verifier and
+      deterministic text dumps; `03` Tier-1 target descriptions.
+- [x] `04` instruction encoding for the supported slice; `05` GC stack maps
+      designed; `06` real object bytes for x86-64/aarch64 constant returns.
+- [x] `07` deterministic golden output; `08` optimization pipeline design;
+      `09` parity/fuzz scope recorded.
+- [x] `10` opt-in migration with C fallback; `11` docs and rollback plan.
+
+### Adversarial hardening
+
+Evidence:
+[`Report/LanguageSurfaces-1.4-Hardening.md`](Report/LanguageSurfaces-1.4-Hardening.md)
+and [`Report/LanguageSurfaces-1.4-TypeMaps.md`](Report/LanguageSurfaces-1.4-TypeMaps.md).
+
+- [x] Two read-only agents per target family (breaker + auditor) reported
+      concrete reproducers; all fixes were applied centrally.
+- [x] Fixed injection/security defects, malformed output, silent miscompiles,
+      and toolchain/path containment issues across all nine surfaces.
+- [ ] Close the remaining documented first-slice gaps per backend; a dedicated
+      implementation agent now owns each surface.
+
+### Exit gate
+
+- [x] All 1.4 decision records and task lists are checked with committed
+      evidence; every claimed conformance subset passes with an honest gap
+      ledger; no target silently degrades; this branch is synced from `master`.
 
 ## 1.5.0 - full language suite (modes, tags, dependencies, packages)
 

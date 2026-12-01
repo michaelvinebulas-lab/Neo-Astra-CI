@@ -247,20 +247,32 @@ fn primitive_type(name: &str) -> Option<Type> {
 /// Sanitizes a source name into a C identifier fragment.
 pub fn sanitize(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
-    let mut last_under = false;
     for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
             out.push(ch);
-            last_under = false;
-        } else if !last_under {
+        } else if ch.is_ascii() {
             out.push('_');
-            last_under = true;
+        } else {
+            // Injective encoding: distinct Unicode identifiers must not
+            // collapse onto the same C fragment.
+            out.push_str(&format!("_u{:x}_", ch as u32));
         }
     }
     if out.is_empty() {
         out.push('_');
     }
     out
+}
+
+/// Canonical spelling for struct fields and enum payload members. Keeping
+/// this in one place prevents declarations and member accesses from diverging.
+pub fn c_field(name: &str) -> String {
+    let clean = sanitize(name);
+    if crate::emit::C_KEYWORDS.contains(&clean.as_str()) {
+        format!("f_{clean}")
+    } else {
+        clean
+    }
 }
 
 /// A backend rejection with a stable diagnostic code and message.
@@ -1080,7 +1092,7 @@ impl TyCtxt {
                 let mut fields_c = String::new();
                 for (field_name, field_type) in &fields {
                     let field_c = self.c_type(field_type);
-                    fields_c.push_str(&format!("{field_c} {field_name}; "));
+                    fields_c.push_str(&format!("{field_c} {}; ", c_field(field_name)));
                 }
                 self.ensure(&cname, format!("typedef struct {{ {fields_c}}} {cname};"));
             }
@@ -1092,27 +1104,25 @@ impl TyCtxt {
                         "NS_{}{}_TAG_{} = {index}, ",
                         self.type_prefix,
                         sanitize(name),
-                        variant.name
+                        c_field(&variant.name)
                     ));
                 }
                 self.ensure(&tag_name, format!("typedef enum {{ {tags}}} {tag_name};"));
                 let mut members = String::new();
                 for variant in &variants {
+                    let member = c_field(&variant.name);
                     if variant.fields.is_empty() {
-                        members.push_str(&format!("char _{name}; ", name = variant.name));
+                        members.push_str(&format!("char _{member}; "));
                     } else if variant.fields.len() == 1 {
                         let field_c = self.c_type(&variant.fields[0]);
-                        members.push_str(&format!("{field_c} {name}; ", name = variant.name));
+                        members.push_str(&format!("{field_c} {member}; "));
                     } else {
                         let mut inner = String::new();
                         for (index, field_type) in variant.fields.iter().enumerate() {
                             let field_c = self.c_type(field_type);
                             inner.push_str(&format!("{field_c} _{index}; "));
                         }
-                        members.push_str(&format!(
-                            "struct {{ {inner}}} {name}; ",
-                            name = variant.name
-                        ));
+                        members.push_str(&format!("struct {{ {inner}}} {member}; "));
                     }
                 }
                 self.ensure(
