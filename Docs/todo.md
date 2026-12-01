@@ -525,7 +525,7 @@ addition to native, C, JS, TS, and Nova. If 1.4 has not yet been fast-forwarded
 into `master`, branch 1.5 from the 1.4 tip and sync from 1.4, not directly from
 `master`.
 
-### SUITE-01 - mode matrix on every target
+### SUITE-01 - mode matrix on every target (mode gate done; capability and doctor gaps remain)
 
 - [x] Inventory the declared mode/capability matrix for native, C, JS, TS, Rust,
       Go, Lua, Ruby, Java, Wasm (web + WASI), machine-code, and Nova. The table
@@ -543,8 +543,12 @@ into `master`, branch 1.5 from the 1.4 tip and sync from 1.4, not directly from
 - [x] Add a conformance matrix where every mode/target pair is either `PASS`
       with evidence or `UNSUPPORTED` with `NS5008`; see
       `conformance/suite/run-suite-01.mjs` and `conformance/suite/suite-01-report.md`.
-- [ ] Verify CLI, `astra explain`, Nova JSON, and LSP publish identical mode
-      diagnostics and reasons for the same source on each target.
+- [x] Verify CLI, compiler JSON-RPC, `check_project`, `compile`,
+      `compile_project`, `explain`, `ast`, `format`, native CLI
+      project/file explain, and LSP publish matching `NS5008`/`NS5009`
+      diagnostics for the checked target/mode matrix. Nova remains limited to
+      codes/messages (it exposes no reason tree), and supported-mode project
+      compilation now rejects non-C backends with `NS8001`.
 - [ ] Verify `astra doctor --target <name>` resolves every 1.4 toolchain with
       deterministic output and a documented fallback ladder.
 

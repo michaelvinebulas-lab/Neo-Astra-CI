@@ -15,6 +15,7 @@ use astra_compiler_api::{
 };
 use astra_core::diagnostic::Diagnostic;
 use astra_core::edition::Edition;
+use astra_core::mode::Mode;
 
 const MAX_PROJECT_FILES: usize = 2048;
 const MAX_PROJECT_DEPTH: usize = 32;
@@ -54,6 +55,19 @@ impl ProjectSnapshot {
         root: &Path,
         buffers: &HashMap<String, String>,
         edition: Edition,
+    ) -> Self {
+        Self::load_with_options(root, buffers, edition, "js", None)
+    }
+
+    /// Loads a project with an explicit target and mode so LSP diagnostics use
+    /// the same SUITE-01 matrix as the compiler and CLI.
+    #[must_use]
+    pub fn load_with_options(
+        root: &Path,
+        buffers: &HashMap<String, String>,
+        edition: Edition,
+        target: &str,
+        mode: Option<Mode>,
     ) -> Self {
         let root = canonical_path(root);
         let mut files: Vec<PathBuf> = Vec::new();
@@ -122,9 +136,9 @@ impl ProjectSnapshot {
         let response = check_project(&ProjectCheckRequest {
             api_version: API_VERSION.to_owned(),
             sources: units,
-            target: "js".to_owned(),
+            target: target.to_owned(),
             edition,
-            mode: None,
+            mode,
             integer_policy: Default::default(),
             strings_model: Default::default(),
             ffi: Default::default(),
@@ -171,9 +185,9 @@ impl ProjectSnapshot {
                     path: module.key.clone(),
                     text: module.text.clone(),
                 },
-                target: "js".to_owned(),
+                target: target.to_owned(),
                 edition,
-                mode: None,
+                mode,
                 integer_policy: Default::default(),
                 strings_model: Default::default(),
                 ffi: Default::default(),

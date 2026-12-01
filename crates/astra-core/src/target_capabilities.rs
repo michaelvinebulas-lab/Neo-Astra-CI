@@ -101,7 +101,24 @@ pub fn target_capabilities(target: &str) -> Option<&'static TargetCapabilities> 
 /// True when `mode` is genuinely supported by `target`.
 #[must_use]
 pub fn target_supports_mode(target: &str, mode: Mode) -> bool {
-    target_capabilities(target).is_some_and(|entry| entry.modes.contains(&mode))
+    canonical_target(target)
+        .and_then(target_capabilities)
+        .is_some_and(|entry| entry.modes.contains(&mode))
+}
+
+/// Canonicalizes a target name for matrix lookup. Case variants and surrounding
+/// ASCII whitespace are accepted; path-like, fullwidth, NUL, and otherwise
+/// malformed target strings are rejected.
+#[must_use]
+pub fn canonical_target(target: &str) -> Option<&'static str> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.contains(char::is_whitespace) || trimmed.contains('\0') {
+        return None;
+    }
+    TARGETS
+        .iter()
+        .find(|entry| entry.target.eq_ignore_ascii_case(trimmed))
+        .map(|entry| entry.target)
 }
 
 /// Every known target name, for capability discovery.

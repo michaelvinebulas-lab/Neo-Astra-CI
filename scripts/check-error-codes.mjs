@@ -100,6 +100,7 @@ const plannedCodes = new Set([
   "NS2013", // deprecated `/%`, Phase 4 canonical lint
   "NS2015", // deprecated v0.1 spellings, Phase 3 parser + Phase 4 lint
   "NS5008", // SUITE-01 target/mode compatibility matrix
+  "NS5009", // SUITE-01 unknown target name
 ]);
 
 function codeRows(text) {

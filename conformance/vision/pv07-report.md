@@ -1,6 +1,6 @@
 # PV-07 evidence report
 
-Generated: 2026-12-01T04:55:07.437Z
+Generated: 2026-12-01T16:16:04.282Z
 Fixtures: `conformance/vision/pv07-project/` and `conformance/vision/pv07-consumer/`.
 Runner: `node conformance/vision/run-pv07.mjs` (`npm run conformance:pv07`).
 

@@ -135,6 +135,13 @@ compares diagnostic sets (line/column, not byte spans) and Nova exposes no reaso
 tree; `PV-09` compares diagnostic code and message and verifies LSP packaging
 from release scripts. All bounded gaps are listed in `Docs/todo.md`.
 
+- `node conformance/suite/run-suite-01.mjs` - portable target/mode compatibility
+  matrix: every mode/target pair is accepted or rejected with `NS5008`, unknown
+  targets with `NS5009`, and the same gate runs through compiler JSON-RPC,
+  `check_project`, `compile`, `compile_project`, `explain`, native CLI project
+  explain, and LSP diagnostics. Report:
+  `conformance/suite/suite-01-report.md`.
+
 ## Negative cases
 
 Programs that must be rejected live in `conformance/rejects`:
