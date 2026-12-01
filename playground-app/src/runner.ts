@@ -145,9 +145,12 @@ globalThis.onmessage = async function (event) {
       for (const module of modules) {
         let code = module[1];
         for (const dependency of modules) {
-          code = code
-            .split(JSON.stringify(dependency[0]))
-            .join(JSON.stringify(urls.get(dependency[0])));
+          const quotedSpecifier = JSON.stringify(dependency[0]);
+          const escapedSpecifier = quotedSpecifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          // Only rewrite module specifiers in import/export positions, never
+          // substrings that happen to occur in ordinary string literals.
+          const pattern = new RegExp(`(from\\s*|import\\s*\\(\\s*)${escapedSpecifier}`, "g");
+          code = code.replace(pattern, `$1${JSON.stringify(urls.get(dependency[0]))}`);
         }
         urls.set(module[0], URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
       }

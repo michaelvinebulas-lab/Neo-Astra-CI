@@ -546,41 +546,79 @@ impl<'a> Emitter<'a> {
             }
             PatternKind::Constructor { path, arguments } => {
                 let name = path.segments.last().map(String::as_str).unwrap_or("");
-                let first_binding = arguments.iter().find_map(|inner| match &inner.kind {
-                    PatternKind::Identifier(binding) => Some(self.names.local(binding)),
-                    _ => None,
-                });
                 match name {
-                    "Some" => {
-                        if let Some(binding) = first_binding {
-                            bindings.push(format!("{binding} = {value}.value"));
+                    "Some" | "Ok" => {
+                        let outer = if name == "Some" {
+                            "__astra_v.is_a?(AstraRT::Option) && __astra_v.some?"
+                        } else {
+                            "__astra_v.is_a?(AstraRT::Result) && __astra_v.ok?"
+                        };
+                        let inner_value = if name == "Some" {
+                            format!("{value}.value")
+                        } else {
+                            format!("{value}.value")
+                        };
+                        let mut conditions = vec![outer.to_owned()];
+                        for inner in arguments {
+                            match &inner.kind {
+                                PatternKind::Identifier(binding) => {
+                                    bindings.push(format!(
+                                        "{} = {}",
+                                        self.names.local(binding),
+                                        inner_value
+                                    ));
+                                }
+                                _ => {
+                                    if let Some(inner_guard) =
+                                        self.pattern(inner, &inner_value, bindings)
+                                    {
+                                        conditions.push(format!(
+                                            "({}).call({})",
+                                            inner_guard, inner_value
+                                        ));
+                                    }
+                                }
+                            }
                         }
-                        Some(
-                            "->(__astra_v) { __astra_v.is_a?(AstraRT::Option) && __astra_v.some? }"
-                                .to_owned(),
-                        )
+                        Some(format!(
+                            "->(__astra_v) {{ {} }}",
+                            conditions.join(" && ")
+                        ))
                     }
                     "None" => Some(
                         "->(__astra_v) { __astra_v.is_a?(AstraRT::Option) && __astra_v.none? }"
                             .to_owned(),
                     ),
-                    "Ok" => {
-                        if let Some(binding) = first_binding {
-                            bindings.push(format!("{binding} = {value}.value"));
-                        }
-                        Some(
-                            "->(__astra_v) { __astra_v.is_a?(AstraRT::Result) && __astra_v.ok? }"
-                                .to_owned(),
-                        )
-                    }
                     "Err" => {
-                        if let Some(binding) = first_binding {
-                            bindings.push(format!("{binding} = {value}.error"));
+                        let mut conditions = vec![
+                            "__astra_v.is_a?(AstraRT::Result) && __astra_v.err?".to_owned(),
+                        ];
+                        for inner in arguments {
+                            match &inner.kind {
+                                PatternKind::Identifier(binding) => {
+                                    bindings.push(format!(
+                                        "{} = {}.error",
+                                        self.names.local(binding),
+                                        value
+                                    ));
+                                }
+                                _ => {
+                                    let inner_value = format!("{value}.error");
+                                    if let Some(inner_guard) =
+                                        self.pattern(inner, &inner_value, bindings)
+                                    {
+                                        conditions.push(format!(
+                                            "({}).call({})",
+                                            inner_guard, inner_value
+                                        ));
+                                    }
+                                }
+                            }
                         }
-                        Some(
-                            "->(__astra_v) { __astra_v.is_a?(AstraRT::Result) && __astra_v.err? }"
-                                .to_owned(),
-                        )
+                        Some(format!(
+                            "->(__astra_v) {{ {} }}",
+                            conditions.join(" && ")
+                        ))
                     }
                     _ => {
                         for (index, inner) in arguments.iter().enumerate() {
@@ -641,6 +679,8 @@ impl<'a> Emitter<'a> {
     fn expression(&mut self, expression: &Expr) -> String {
         match &expression.kind {
             ExprKind::Literal(literal) => self.literal(literal),
+            ExprKind::Identifier(name) if name == "None" => "AstraRT::Option.none".to_owned(),
+            ExprKind::Identifier(name) if name == "None" => "AstraRT::Option.none".to_owned(),
             ExprKind::Identifier(name) => self.names.local(name),
             ExprKind::Unary { operator, operand } => {
                 let operand = self.expression(operand);
@@ -757,6 +797,9 @@ impl<'a> Emitter<'a> {
                             self.names.local(member)
                         );
                     }
+                }
+                if member.chars().all(|c| c.is_ascii_digit()) {
+                    return format!("{}[{}]", self.expression(target), member);
                 }
                 format!("{}.{}", self.expression(target), self.names.local(member))
             }
@@ -1454,7 +1497,7 @@ impl<'a> Emitter<'a> {
                 }
                 format!(
                     "{header}require '{}'\n",
-                    self.names.local(&declaration.name)
+                    declaration.name.to_lowercase()
                 )
             }
             ItemKind::ScriptBlock(script) => self.script(script),

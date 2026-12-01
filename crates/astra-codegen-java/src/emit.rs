@@ -326,6 +326,26 @@ const RESERVED_JAVA_NAMES: &[&str] = &[
     "AstraRange",
     "String",
     "astra_main",
+    "Object",
+    "Integer",
+    "Long",
+    "Double",
+    "Float",
+    "Boolean",
+    "Character",
+    "Short",
+    "Byte",
+    "Number",
+    "Math",
+    "System",
+    "AssertionError",
+    "RuntimeException",
+    "IllegalStateException",
+    "NullPointerException",
+    "UnsupportedOperationException",
+    "IllegalArgumentException",
+    "IndexOutOfBoundsException",
+    "ClassCastException",
 ];
 
 fn declared_name(item: &Item) -> Option<&str> {
@@ -832,6 +852,7 @@ impl<'a> Emitter<'a> {
                 let ty = self.type_of(expression);
                 self.literal(literal, ty.as_ref())
             }
+            ExprKind::Identifier(name) if name == "None" => "none()".to_owned(),
             ExprKind::Identifier(name) => ident(name),
             ExprKind::Unary { operator, operand } => {
                 let operand = self.expression(operand);
@@ -1287,13 +1308,23 @@ impl<'a> Emitter<'a> {
         let scrutinee_sem = self.type_of(value);
         let scrutinee_type = scrutinee_sem.as_ref().map(|ty| self.semantic_type(ty));
         let mut tests: Vec<MatchTest> = Vec::new();
+        let mut seen_catch_all = false;
         for arm in arms {
-            tests.push(self.match_test(
+            let test = self.match_test(
                 &arm.pattern,
                 &scrutinee,
                 scrutinee_type.as_deref(),
                 scrutinee_sem.as_ref(),
-            ));
+            );
+            if test.catch_all {
+                if seen_catch_all {
+                    self.reject("NS8021", "duplicate catch-all arm in match");
+                }
+                seen_catch_all = true;
+            } else if seen_catch_all {
+                self.reject("NS8021", "unreachable arm after catch-all in match");
+            }
+            tests.push(test);
         }
         // Java switch selectors only accept int-like, String, char, and plain
         // enum values. Booleans, floats, 64-bit integers, and payload enums
@@ -1752,6 +1783,13 @@ impl<'a> Emitter<'a> {
                     .or_else(|| self.type_of(value).map(|ty| self.semantic_type(&ty)))
                     .filter(|ty| ty != "Void" && ty != "void")
                     .unwrap_or_else(|| "var".to_owned());
+                if self.locals.iter().any(|scope| scope.contains_key(&name)) {
+                    self.reject(
+                        "NS8021",
+                        "a local shadows a variable captured by a generated helper",
+                    );
+                    return String::new();
+                }
                 if let Some(scope) = self.locals.last_mut() {
                     let captured = if declared == "var" {
                         "Object".to_owned()
@@ -1765,7 +1803,9 @@ impl<'a> Emitter<'a> {
             StmtKind::Return { value } => match value {
                 Some(value) => {
                     let rendered = self.expression(value);
-                    if self.in_result_fn {
+                    if rendered == "null" {
+                        format!("{prefix}return null;\n")
+                    } else if self.in_result_fn {
                         format!("{prefix}return ok(({rendered}));\n")
                     } else if self.current_return == "void" {
                         format!("{prefix}({rendered});\n{prefix}return;\n")
@@ -1873,6 +1913,9 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 let rendered = self.expression(expression);
+                if rendered == "null" {
+                    return format!("{prefix};\n");
+                }
                 if tail && value_context {
                     if self.in_result_fn {
                         format!("{prefix}return ok(({rendered}));\n")

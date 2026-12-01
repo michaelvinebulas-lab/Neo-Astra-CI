@@ -727,6 +727,27 @@ fn local_bindings_cannot_shadow_runtime_or_generated_temporaries() {
 }
 
 #[test]
+fn fallible_function_with_explicit_return_parses_when_luac_is_available() {
+    if Command::new("luac").arg("-v").output().is_err() {
+        return;
+    }
+    let generated = emit("fn f() -> i32 ! ParseIntError { return 1 }\npub fn main() -> i32 { return 0 }");
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("fallible.lua");
+    std::fs::write(&path, &generated.source).expect("write generated source");
+    let check = Command::new("luac")
+        .arg("-p")
+        .arg(&path)
+        .output()
+        .expect("run luac");
+    assert!(
+        check.status.success(),
+        "luac rejected fallible function: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
 fn generated_lua_parses_and_runs_when_interpreter_is_available() {
     if Command::new("lua").arg("-v").output().is_err() {
         return; // Lua is optional on this host.

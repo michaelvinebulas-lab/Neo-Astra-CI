@@ -66,6 +66,8 @@ export const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 /** Prefix reserved for the injective encoding of unsafe names. */
 export const ENCODED_NAME_PREFIX = "$astra_";
 
+export { RUNTIME_RESERVED };
+
 /** Identifier-like names owned by the generated runtime, not by user IR. */
 const RUNTIME_RESERVED = new Set([
   "$Dyn",

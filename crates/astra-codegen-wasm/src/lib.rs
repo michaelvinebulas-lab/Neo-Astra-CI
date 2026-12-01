@@ -426,11 +426,21 @@ fn quoted_wat_identifier(name: &str, context: &str) -> Result<String, BackendErr
 /// non-ASCII or punctuated names (source names are XID, public names are not).
 fn wat_identifier(name: &str, context: &str) -> Result<String, BackendError> {
     validate_wat_name(name, context)?;
-    if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        Ok(format!("${name}"))
-    } else {
-        quoted_wat_identifier(name, context)
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("_u{:x}_", ch as u32));
+        }
     }
+    if out.is_empty() {
+        out.push('_');
+    }
+    if out.as_bytes()[0].is_ascii_digit() {
+        out.insert(0, '_');
+    }
+    Ok(format!("${out}"))
 }
 
 /// Emits a WAT module for the supported constant-return managed subset.
@@ -493,7 +503,10 @@ pub fn generate(module: &WasmModule, target: Target) -> Result<GeneratedWasm, Ba
     let mut has_main = false;
     for item in &module.ast.items {
         let ItemKind::Function(function) = &item.kind else {
-            continue;
+            return Err(BackendError::new(
+                "NS8001",
+                "only functions are supported by the Wasm first slice",
+            ));
         };
         let context = format!("function '{}'", function.name);
         if !function.type_parameters.is_empty() {
@@ -838,14 +851,14 @@ mod tests {
     }
 
     #[test]
-    fn unicode_function_names_use_quoted_wat_identifiers() {
+    fn unicode_function_names_are_sanitized_to_plain_wat_identifiers() {
         let generated = compile(
             "module app.wasm\nfn café() -> i32 { return 3 }\nfn main() -> i32 { return 7 }",
         );
         assert!(
             generated
                 .wat
-                .contains("(func $\"café\" (result i32) (i32.const 3))"),
+                .contains("(func $caf_ue9_ (result i32) (i32.const 3))"),
             "{}",
             generated.wat
         );
@@ -870,7 +883,7 @@ mod tests {
             generated.wat
         );
         assert!(
-            generated.wat.contains("(func $\"a\\\"b\\\\c\""),
+            generated.wat.contains("(func $a_u22_b_u5c_c"),
             "{}",
             generated.wat
         );

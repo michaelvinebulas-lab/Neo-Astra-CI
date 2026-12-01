@@ -357,6 +357,39 @@ fn builtin_errors_are_nominal_classes_with_typed_payloads() {
 }
 
 #[test]
+fn bare_none_emits_an_option_none_constructor() {
+    let generated = emit("pub fn main() -> i32 { let x: Option<i32> = None; println(x); return 0 }");
+    assert!(generated.source.contains("x = AstraRT::Option.none"), "{}", generated.source);
+    assert!(!generated.source.contains("x = none"), "{}", generated.source);
+}
+
+#[test]
+fn tuple_field_access_uses_array_indexing() {
+    let generated = emit("pub fn main() -> i32 { let pair: (i32, bool) = (1, true); println(pair.0); return 0 }");
+    assert!(generated.source.contains("pair[0]"), "{}", generated.source);
+    assert!(!generated.source.contains("pair._0"), "{}", generated.source);
+}
+
+#[test]
+fn nested_option_patterns_bind_inner_values() {
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             match Some(Some(7)) {\n\
+                 Some(Some(v)) => println(v)\n\
+                 _ => println(0)\n\
+             }\n\
+             return 0\n\
+         }",
+    );
+    assert!(generated.source.contains("v = __astra_tmp_1.value.value"), "{}", generated.source);
+    assert!(
+        generated.source.contains("__astra_v.is_a?(AstraRT::Option) && __astra_v.some?"),
+        "{}",
+        generated.source
+    );
+}
+
+#[test]
 fn manifest_describes_the_generated_program() {
     let generated = emit("pub fn main() -> i32 { return 0 }");
     assert!(generated.manifest.contains("target = \"ruby\""));

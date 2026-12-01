@@ -280,6 +280,11 @@ fn eval_constant(expr: &Expr, env: &[(String, i64)]) -> Option<i64> {
     }
 }
 
+fn is_i32_ast_type(ty: &astra_core::ast::Type) -> bool {
+    matches!(&ty.kind, astra_core::ast::TypeKind::Path(path)
+        if path.segments.last().map(String::as_str) == Some("i32"))
+}
+
 /// Lowers the constant-integer function slice from the checked AST.
 pub fn lower(module: &astra_core::ast::Module) -> Result<ModuleIr, BackendError> {
     let mut functions = Vec::new();
@@ -306,13 +311,38 @@ pub fn lower(module: &astra_core::ast::Module) -> Result<ModuleIr, BackendError>
                 ),
             ));
         }
+        if !function.parameters.is_empty()
+            || function
+                .parameters
+                .iter()
+                .any(|parameter| !is_i32_ast_type(&parameter.ty))
+        {
+            return Err(BackendError::new(
+                "NS8001",
+                format!(
+                    "{}: the machine-code first slice does not support function parameters",
+                    function.name
+                ),
+            ));
+        }
         let mut env: Vec<(String, i64)> = Vec::new();
         let mut instructions = Vec::new();
         let next = 0usize;
         let mut returned = None;
         for statement in &function.body.statements {
             match &statement.kind {
-                StmtKind::Let { name, value, .. } => {
+                StmtKind::Let { name, value, ty, .. } => {
+                    if let Some(ty) = ty {
+                        if !is_i32_ast_type(ty) {
+                        return Err(BackendError::new(
+                            "NS8001",
+                            format!(
+                                "{}: only i32 local types are supported by the machine-code first slice",
+                                function.name
+                            ),
+                        ));
+                    }
+                    }
                     let Some(constant) = eval_constant(value, &env) else {
                         return Err(BackendError::new(
                             "NS8001",

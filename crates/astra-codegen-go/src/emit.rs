@@ -24,7 +24,7 @@ type astraOption[T any] struct {
 
 type astraResult[T any] struct {
     Value T
-    Err   error
+    Err   any
 }
 
 type astraRangeSpec struct {
@@ -48,7 +48,7 @@ func astraNone[T any]() astraOption[T] { return astraOption[T]{} }
 
 func astraOk[T any](value T) astraResult[T] { return astraResult[T]{Value: value} }
 
-func astraErr[T any](err error) astraResult[T] { return astraResult[T]{Err: err} }
+func astraErr[T any](err any) astraResult[T] { return astraResult[T]{Err: err} }
 
 func astraRange(start int, end int, inclusive bool) astraRangeSpec {
     return astraRangeSpec{Start: start, End: end, Inclusive: inclusive}
@@ -134,7 +134,7 @@ func astraUnwrapOptionOr[T any](value astraOption[T], fallback T) T {
 
 func astraUnwrapResult[T any](value astraResult[T]) T {
     if value.Err != nil {
-        panic(value.Err.Error())
+        panic(fmt.Sprint(value.Err))
     }
     return value.Value
 }
@@ -1204,7 +1204,8 @@ impl<'a> Emitter<'a> {
             Sem::U16 => "uint16".into(),
             Sem::U32 => "uint32".into(),
             Sem::U64 => "uint64".into(),
-            Sem::Usize | Sem::Isize => "int".into(),
+            Sem::Usize => "uint".into(),
+            Sem::Isize => "int".into(),
             Sem::F32 => "float32".into(),
             Sem::F64 => "float64".into(),
             Sem::Bool => "bool".into(),
@@ -1579,6 +1580,25 @@ impl<'a> Emitter<'a> {
             ExprKind::Tuple(elements) => {
                 self.check_tuple_arity(elements.len());
                 let args: Vec<String> = elements.iter().map(|e| self.expression(e)).collect();
+                if let Some(Sem::Tuple(types)) = self.type_of(expression) {
+                    let type_name = format!(
+                        "struct {{ {} }}",
+                        types
+                            .iter()
+                            .enumerate()
+                            .map(|(index, ty)| format!("F{} {}", index, self.semantic_type(ty)))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    );
+                    let fields = types
+                        .iter()
+                        .zip(&args)
+                        .enumerate()
+                        .map(|(index, (_, value))| format!("F{}: {}", index, value))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return format!("{}{{{}}}", type_name, fields);
+                }
                 format!("astraTuple{}({})", args.len(), args.join(", "))
             }
             ExprKind::StructInit { path, fields } => {
@@ -2388,10 +2408,11 @@ impl<'a> Emitter<'a> {
                                     if path.segments.last().map(String::as_str) == Some("i32")
                             )
                         })
+                        || function.return_type.is_none()
                     {
                         self.reject(
                             "NS8001",
-                            "main must take no parameters and return i32 or unit",
+                            "main must take no parameters and return i32",
                         );
                     }
                     let main_return =

@@ -34,7 +34,7 @@ import {
   typeTag,
   variantOf,
 } from "./ir.js";
-import { FreshNames, IDENTIFIER, jsName, jsTypeName } from "./names.js";
+import { FreshNames, IDENTIFIER, RUNTIME_RESERVED, jsName, jsTypeName } from "./names.js";
 
 export {
   FreshNames,
@@ -304,7 +304,7 @@ const HELPERS: Record<HelperName, readonly string[]> = {
     "    cancel() { return $taskCancel(this); },",
     "    canceled() { return $taskCanceled(this); },",
     "  };",
-    "  if (typeof Worker !== \"undefined\" && typeof URL !== \"undefined\" && typeof Blob !== \"undefined\") {",
+    "  if (false) { // Web Worker spawn path disabled: serialized bodies cannot capture enclosing bindings",
     "    // Browser targets run capture-free spawn bodies on a real Web Worker.",
     "    // Node keeps the eager inline fallback because it has no browser Worker.",
     "    const source = [",
@@ -1945,13 +1945,30 @@ class JavaScriptGenerator {
     switch (variantOf(declaration)) {
       case "Function":
         return this.emitFunction(structPayload(declaration, "Function"));
-      case "Struct":
-        return this.emitStruct(structPayload(declaration, "Struct"));
-      case "Enum":
-        return this.emitEnum(structPayload(declaration, "Enum"));
+      case "Struct": {
+        const structData = structPayload<StructDecl>(declaration, "Struct");
+        if (RUNTIME_RESERVED.has(structData.name)) {
+          this.unsupported(item.span, `Type name '${structData.name}' collides with a generated runtime type.`);
+          return "";
+        }
+        return this.emitStruct(structData);
+      }
+      case "Enum": {
+        const enumData = structPayload<EnumDecl>(declaration, "Enum");
+        if (RUNTIME_RESERVED.has(enumData.name)) {
+          this.unsupported(item.span, `Type name '${enumData.name}' collides with a generated runtime type.`);
+          return "";
+        }
+        return this.emitEnum(enumData);
+      }
       case "Constant":
         return this.emitConstant(structPayload(declaration, "Constant"));
       case "TypeAlias": {
+        const aliasData = structPayload<TypeAliasDecl>(declaration, "TypeAlias");
+        if (RUNTIME_RESERVED.has(aliasData.name)) {
+          this.unsupported(item.span, `Type name '${aliasData.name}' collides with a generated runtime type.`);
+          return "";
+        }
         if (!this.isTs) {
           return "";
         }

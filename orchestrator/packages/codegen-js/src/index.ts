@@ -20,4 +20,5 @@ export {
   isSafeJsIdentifier,
   jsName,
   jsTypeName,
+  RUNTIME_RESERVED,
 } from "./names.js";

@@ -2119,10 +2119,16 @@ impl<'a> Emitter<'a> {
                 }
                 let errors = self.error_set(&function.error_set);
                 self.wrap_returns = !function.error_set.is_empty();
+                let ends_with_return = matches!(
+                    function.body.statements.last().map(|statement| &statement.kind),
+                    Some(StmtKind::Return { .. })
+                );
                 let mut body = self.block(&function.body, 1);
-                if self.wrap_returns {
+                if self.wrap_returns && !ends_with_return {
                     // Fallible functions always return a tagged value, even
                     // when control reaches the end of the body implicitly.
+                    // Never append after an explicit final return: Lua
+                    // requires `return` to be the last statement in a block.
                     body.push_str("    return Astra.ok(nil)\n");
                 }
                 self.wrap_returns = false;
