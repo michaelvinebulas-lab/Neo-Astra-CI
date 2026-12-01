@@ -24,7 +24,7 @@ use astra_core::migrate::migrate_source as rewrite_source;
 use astra_core::parser::{ParseOptions, parse_with_options};
 use astra_core::resolver::resolve_module;
 use astra_core::resolver::{ModuleGraph, collect_module_specifiers};
-use astra_core::target_capabilities::target_supports_mode;
+use astra_core::target_capabilities::{canonical_target, target_names, target_supports_mode};
 use astra_core::type_surface::{ProjectModule, check_module_graph_with_imports};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -539,6 +539,18 @@ fn target_mode_diagnostic(target: &str, mode: Mode) -> Option<Diagnostic> {
     )
 }
 
+/// Canonicalizes the target first, then applies the mode matrix. Unknown targets
+/// get `NS5009` so they are never confused with an unsupported mode.
+fn target_validation_diagnostic(target: &str, mode: Mode) -> Option<Diagnostic> {
+    match canonical_target(target) {
+        Some(target) => target_mode_diagnostic(target, mode),
+        None => Some(
+            Diagnostic::error("NS5009", format!("Unknown target '{}'.", target))
+                .with_hint("Use a declared target such as js, ts, native, c, wasm-web, or mc."),
+        ),
+    }
+}
+
 pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
     if request.api_version != API_VERSION {
         return ProjectCheckResponse {
@@ -584,6 +596,25 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
     }
 
     if !early_failures.is_empty() {
+        if let Some(diagnostic) =
+            target_validation_diagnostic(&request.target, request.mode.unwrap_or(Mode::Core))
+        {
+            early_failures.push(ModuleCheckResult {
+                key: request
+                    .sources
+                    .first()
+                    .map(|source| source.key.clone())
+                    .unwrap_or_else(|| "<project>".to_owned()),
+                path: request
+                    .sources
+                    .first()
+                    .map(|source| source.path.clone())
+                    .unwrap_or_else(|| "<project>".to_owned()),
+                diagnostics: vec![diagnostic],
+                ok: false,
+                ir: None,
+            });
+        }
         return ProjectCheckResponse {
             api_version: API_VERSION.to_owned(),
             ok: false,
@@ -638,7 +669,7 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
         "stringsModel": request.strings_model,
     });
 
-    if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+    if let Some(diagnostic) = target_validation_diagnostic(&request.target, selected_mode) {
         let first = request.sources.first();
         return ProjectCheckResponse {
             api_version: API_VERSION.to_owned(),
@@ -954,13 +985,37 @@ pub fn compile_project(request: &ProjectCompileRequest) -> ProjectCompileRespons
         .mode
         .unwrap_or_else(|| project_inference.resolved_mode());
 
-    if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+    if let Some(diagnostic) = target_validation_diagnostic(&request.target, selected_mode) {
         return ProjectCompileResponse {
             api_version: API_VERSION.to_owned(),
             ok: false,
             modules: Vec::new(),
             host_shim: String::new(),
             diagnostics: vec![diagnostic],
+            metadata: json!({
+                "target": request.target,
+                "mode": selected_mode,
+                "modeSource": mode_source_label(request.mode),
+            }),
+        };
+    }
+
+    if canonical_target(&request.target) != Some("c") {
+        return ProjectCompileResponse {
+            api_version: API_VERSION.to_owned(),
+            ok: false,
+            modules: Vec::new(),
+            host_shim: String::new(),
+            diagnostics: vec![
+                Diagnostic::error(
+                    "NS8001",
+                    format!(
+                        "Target '{}' is not supported by the typed project backend.",
+                        request.target
+                    ),
+                )
+                .with_hint("Use target 'c' for project compilation."),
+            ],
             metadata: json!({
                 "target": request.target,
                 "mode": selected_mode,
@@ -1133,6 +1188,15 @@ impl FrontendCompiler {
     /// Checks and attaches typed IR for one backend target.
     #[must_use]
     pub fn compile(&self, request: &CompileRequest) -> CompileResponse {
+if let Some(diagnostic) =
+            target_validation_diagnostic(&request.target, request.mode.unwrap_or(Mode::Core))
+        {
+            return CompileResponse::failure(vec![diagnostic]).with_metadata(json!({
+                "target": request.target,
+                "mode": request.mode.unwrap_or(Mode::Core),
+                "modeSource": mode_source_label(request.mode),
+            }));
+        }
         if !matches!(
             request.target.as_str(),
             "js" | "ts"
@@ -1186,7 +1250,9 @@ impl FrontendCompiler {
                     "inferred"
                 };
                 let selected_mode = request.mode.unwrap_or_else(|| inference.resolved_mode());
-                if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+                if let Some(diagnostic) =
+                    target_validation_diagnostic(&request.target, selected_mode)
+                {
                     return CompileResponse::failure(vec![diagnostic]).with_metadata(json!({
                         "target": request.target,
                         "mode": selected_mode,
@@ -1705,7 +1771,7 @@ pub fn process_json(input: &str) -> String {
                 "coreVersion": env!("CARGO_PKG_VERSION"),
                 "commands": ["initialize", "check", "check_project", "compile", "compile_project", "ast", "format", "canonical", "explain", "migrate", "shutdown"],
                 "features": ["resolver", "type-checker", "project-checker", "typed-ir", "project-compile-c"],
-                "targets": ["js", "ts", "native", "wasm-web", "wasm-wasi"],
+                "targets": target_names().collect::<Vec<_>>(),
             }),
         ),
         "check" => match parse_compile_request(request.params) {
@@ -1740,14 +1806,21 @@ pub fn process_json(input: &str) -> String {
         },
         "format" => match parse_compile_request(request.params) {
             Ok(compile_request) => {
-                let response = match format_source_with_options(
-                    &compile_request.source.text,
-                    FormatOptions {
-                        edition: compile_request.edition,
-                    },
+                let response = if let Some(diagnostic) = target_validation_diagnostic(
+                    &compile_request.target,
+                    compile_request.mode.unwrap_or(Mode::Core),
                 ) {
-                    Ok(source) => FormatResponse::success(source),
-                    Err(diagnostics) => FormatResponse::failure(diagnostics),
+                    FormatResponse::failure(vec![diagnostic])
+                } else {
+                    match format_source_with_options(
+                        &compile_request.source.text,
+                        FormatOptions {
+                            edition: compile_request.edition,
+                        },
+                    ) {
+                        Ok(source) => FormatResponse::success(source),
+                        Err(diagnostics) => FormatResponse::failure(diagnostics),
+                    }
                 };
                 JsonRpcResponse::success(
                     request.id,
@@ -1765,10 +1838,19 @@ pub fn process_json(input: &str) -> String {
             Err(message) => JsonRpcResponse::error(request.id, -32602, message),
         },
         "canonical" => match parse_canonical_request(request.params) {
-            Ok(canonical_request) => JsonRpcResponse::success(
-                request.id,
-                serde_json::to_value(canonical(&canonical_request)).unwrap_or(Value::Null),
-            ),
+            Ok(canonical_request) => {
+                let response = match canonical_target(&canonical_request.target) {
+                    Some(_) => canonical(&canonical_request),
+                    None => CanonicalResponse::from_diagnostics(vec![Diagnostic::error(
+                        "NS5009",
+                        format!("Unknown target '{}'.", canonical_request.target),
+                    )]),
+                };
+                JsonRpcResponse::success(
+                    request.id,
+                    serde_json::to_value(response).unwrap_or(Value::Null),
+                )
+            }
             Err(message) => JsonRpcResponse::error(request.id, -32602, message),
         },
         "explain" => match parse_compile_request(request.params) {
@@ -1794,6 +1876,11 @@ pub fn process_json(input: &str) -> String {
 /// Parses one source unit into the surface AST. Parse errors are reported as a
 /// failed response, mirroring `check` and `format`.
 fn ast_for_request(request: &CompileRequest) -> AstResponse {
+    if let Some(diagnostic) =
+        target_validation_diagnostic(&request.target, request.mode.unwrap_or(Mode::Core))
+    {
+        return AstResponse::failure(vec![diagnostic]);
+    }
     match parse_with_options(
         &request.source.text,
         ParseOptions {
@@ -1830,7 +1917,7 @@ fn explain_for_request(request: &CompileRequest) -> ExplainResponse {
                 }
             }
             let selected_mode = request.mode.unwrap_or_else(|| inference.resolved_mode());
-            if let Some(diagnostic) = target_mode_diagnostic(&request.target, selected_mode) {
+            if let Some(diagnostic) = target_validation_diagnostic(&request.target, selected_mode) {
                 inference.diagnostics.push(diagnostic);
             }
             ExplainResponse {

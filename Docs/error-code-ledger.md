@@ -154,6 +154,7 @@ Within `NS`, the second digit is the phase:
 | `NS5006` | No single built-in mode satisfies a project requirement |
 | `NS5007` | System mode: two or more state-changing calls in a target-native-order position (binary operands, array elements, struct fields, map entries) - hoist the calls into bindings first |
 | `NS5008` | Mode is not supported by the selected target; use a target that supports the mode or lower the requirement |
+| `NS5009` | Unknown target name; use a declared target such as js, ts, native, c, wasm-web, wasm-wasi, or mc |
 
 ---
 

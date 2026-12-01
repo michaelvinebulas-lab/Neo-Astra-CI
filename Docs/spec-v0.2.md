@@ -578,6 +578,7 @@ Project target diagnostics:
 | Code | Meaning |
 |---|---|
 | `NS5008` | Mode is not supported by the selected target (SUITE-01 target/mode matrix) |
+| `NS5009` | Unknown target name (SUITE-01 target matrix canonicalization) |
 
 The untracked `Docs/error-code-ledger.md` is a reference snapshot. These
 reservations live here and in the implementation when Phase 3 starts; Phase 0

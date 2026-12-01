@@ -6,6 +6,7 @@ use std::process;
 use astra_core::diagnostic::{Diagnostic, Severity};
 use astra_core::edition::Edition;
 use astra_core::formatter::{FormatOptions, format_source_with_options};
+use astra_core::mode::Mode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -74,6 +75,8 @@ struct Server {
     buffers: HashMap<String, String>,
     root: Option<PathBuf>,
     edition: Edition,
+    target: String,
+    mode: Option<Mode>,
     project: Option<ProjectSnapshot>,
     shutdown: bool,
 }
@@ -84,6 +87,8 @@ impl Server {
             buffers: HashMap::new(),
             root: None,
             edition: Edition::V0_1,
+            target: "js".to_owned(),
+            mode: None,
             project: None,
             shutdown: false,
         }
@@ -101,7 +106,13 @@ impl Server {
             }
             return;
         };
-        let snapshot = ProjectSnapshot::load_with_edition(&root, &self.buffers, self.edition);
+        let snapshot = ProjectSnapshot::load_with_options(
+            &root,
+            &self.buffers,
+            self.edition,
+            &self.target,
+            self.mode,
+        );
         publish_project_diagnostics(&snapshot);
         self.project = Some(snapshot);
     }
@@ -137,6 +148,11 @@ fn main() {
                         .root
                         .as_deref()
                         .map_or(Edition::V0_1, edition_for_root);
+                    server.target = server
+                        .root
+                        .as_deref()
+                        .map_or_else(|| "js".to_owned(), target_for_root);
+                    server.mode = server.root.as_deref().and_then(mode_for_root);
                 }
                 let result = json!({
                     "capabilities": {
@@ -546,6 +562,61 @@ fn edition_for_root(root: &Path) -> Edition {
         }
     }
     Edition::V0_1
+}
+
+/// Reads the declared build target so LSP diagnostics use the same target/mode
+/// matrix as the compiler and CLI. A missing manifest defaults to `js`.
+fn target_for_root(root: &Path) -> String {
+    let json_path = root.join("build.json");
+    if let Ok(text) = std::fs::read_to_string(&json_path)
+        && let Ok(value) = serde_json::from_str::<Value>(&text)
+        && let Some(target) = value
+            .get("build")
+            .and_then(|build| build.get("defaultTarget"))
+            .and_then(Value::as_str)
+    {
+        return target.to_owned();
+    }
+
+    let toml_path = root.join("build.toml");
+    if let Ok(text) = std::fs::read_to_string(&toml_path) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("defaultTarget")
+                && let Some(value) = rest.trim_start().strip_prefix('=')
+            {
+                return value.trim().trim_matches(['"', '\'']).to_owned();
+            }
+        }
+    }
+    "js".to_owned()
+}
+
+/// Reads the declared project mode when present. Missing values stay inferred.
+fn mode_for_root(root: &Path) -> Option<Mode> {
+    let json_path = root.join("build.json");
+    if let Ok(text) = std::fs::read_to_string(&json_path)
+        && let Ok(value) = serde_json::from_str::<Value>(&text)
+        && let Some(mode) = value
+            .get("build")
+            .and_then(|build| build.get("defaultMode"))
+            .and_then(Value::as_str)
+    {
+        return Mode::parse(mode);
+    }
+
+    let toml_path = root.join("build.toml");
+    if let Ok(text) = std::fs::read_to_string(&toml_path) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("defaultMode")
+                && let Some(value) = rest.trim_start().strip_prefix('=')
+            {
+                return Mode::parse(value.trim().trim_matches(['"', '\'']));
+            }
+        }
+    }
+    None
 }
 
 fn parse_edition(value: &str) -> Edition {

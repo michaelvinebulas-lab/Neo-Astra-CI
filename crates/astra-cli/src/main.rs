@@ -167,7 +167,7 @@ impl ProjectManifests {
             .and_then(Mode::parse)
     }
 
-    fn source_check_target(&self) -> String {
+fn source_check_target(&self) -> String {
         let target = if self.build_present {
             self.build_default_target()
                 .unwrap_or_else(|| "js".to_owned())
@@ -1040,9 +1040,9 @@ fn ffi_mapping_problems(
 }
 
 // ---------- check ----------
-fn cmd_check_dir(dir: &str, json: bool, mode: Option<Mode>, _target: &str) -> ExitCode {
+fn cmd_check_dir(dir: &str, json: bool, mode: Option<Mode>, target: Option<&str>) -> ExitCode {
     match load_project(dir) {
-        Ok(project) => project_check(&project, json, mode),
+        Ok(project) => project_check(&project, json, mode, target),
         Err(error) => emit_manifest_error(&error, json),
     }
 }
@@ -1137,7 +1137,12 @@ fn severity_name(severity: astra_core::diagnostic::Severity) -> &'static str {
     }
 }
 
-fn project_check(project: &ProjectManifests, json: bool, mode: Option<Mode>) -> ExitCode {
+fn project_check(
+    project: &ProjectManifests,
+    json: bool,
+    mode: Option<Mode>,
+    target: Option<&str>,
+) -> ExitCode {
     let entry_value = project.entry_value();
     let entry_path = project.root.join(&entry_value);
     let mut ordered = Vec::new();
@@ -1149,7 +1154,15 @@ fn project_check(project: &ProjectManifests, json: bool, mode: Option<Mode>) -> 
         ordered = discover_project_modules(&project.root, &entry_key, &entry_path);
     }
 
-    let target = project.source_check_target();
+    let target = if let Some(target) = target {
+        target.to_owned()
+    } else if project.build_present {
+        project
+            .build_default_target()
+            .unwrap_or_else(|| "js".to_owned())
+    } else {
+        "js".to_owned()
+    };
     let selected_mode = mode.or_else(|| project.default_mode());
     let sources: Vec<ProjectSourceUnit> = ordered
         .iter()
@@ -1456,14 +1469,14 @@ struct ProjectArgs {
     file: String,
     json: bool,
     mode: Option<Mode>,
-    target: String,
+    target: Option<String>,
 }
 
 fn parse_project_args(args: &[String]) -> Result<ProjectArgs, ExitCode> {
     let mut file: Option<String> = None;
     let mut json = false;
     let mut mode: Option<Mode> = None;
-    let mut target = "js".to_owned();
+    let mut target: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -1484,7 +1497,7 @@ fn parse_project_args(args: &[String]) -> Result<ProjectArgs, ExitCode> {
                     eprintln!("astra-native: --target requires a value");
                     return Err(ExitCode::FAILURE);
                 }
-                target = parse_target(&args[i + 1])?;
+                target = Some(parse_target(&args[i + 1])?);
                 i += 2;
             }
             "--compiler" => {
@@ -1521,8 +1534,9 @@ fn cmd_check(args: &[String]) -> ExitCode {
     };
     let path = std::path::Path::new(&file);
     if path.is_dir() {
-        return cmd_check_dir(&file, json, mode, &target);
+        return cmd_check_dir(&file, json, mode, target.as_deref());
     }
+    let target = target.unwrap_or_else(|| "js".to_owned());
     let text = match read_file(&file) {
         Ok(t) => t,
         Err(code) => return code,
@@ -1969,7 +1983,7 @@ fn cmd_ast(args: &[String]) -> ExitCode {
 }
 
 // ---------- explain ----------
-fn cmd_explain_dir(dir: &str, json: bool, mode: Option<Mode>, target: &str) -> ExitCode {
+fn cmd_explain_dir(dir: &str, json: bool, mode: Option<Mode>, target: Option<&str>) -> ExitCode {
     let (entry, text, edition) = match load_project_entry(dir, json) {
         Ok(parts) => parts,
         Err(code) => return code,
@@ -1978,7 +1992,7 @@ fn cmd_explain_dir(dir: &str, json: bool, mode: Option<Mode>, target: &str) -> E
         Ok(module) => {
             let mut inference = infer_module_mode_named(&module, display_path(&entry));
             apply_explicit_mode(&mut inference, mode);
-            apply_target_mode(&mut inference, mode, target);
+            apply_target_mode(&mut inference, mode, target.unwrap_or("js"));
             emit_explain_success(&inference, json)
         }
         Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&entry), &text, json),
@@ -2013,7 +2027,7 @@ fn cmd_explain(args: &[String]) -> ExitCode {
     }
     let path = std::path::Path::new(&file);
     if path.is_dir() {
-        return cmd_explain_dir(&file, json, mode, &target);
+        return cmd_explain_dir(&file, json, mode, target.as_deref());
     }
     let text = match read_file(&file) {
         Ok(t) => t,
@@ -2028,7 +2042,7 @@ fn cmd_explain(args: &[String]) -> ExitCode {
         Ok(module) => {
             let mut inference = infer_module_mode_named(&module, display_path(&file));
             apply_explicit_mode(&mut inference, mode);
-            apply_target_mode(&mut inference, mode, &target);
+            apply_target_mode(&mut inference, mode, target.as_deref().unwrap_or("js"));
             emit_explain_success(&inference, json)
         }
         Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&file), &text, json),
