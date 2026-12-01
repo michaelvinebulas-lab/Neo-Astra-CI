@@ -91,6 +91,7 @@ test("astra check accepts a foreign module with a matching ffi mapping", async (
         ownership: "borrowed",
         threading: "safe",
         errors: "result-tag",
+        encoding: "utf8",
       },
     },
   });
@@ -162,6 +163,7 @@ pub fn main() -> i32 {
         ownership: "borrowed",
         threading: "single-threaded",
         errors: "exception",
+        encoding: "utf8",
       },
     },
   });
@@ -201,6 +203,7 @@ pub fn main() -> i32 {
         ownership: "borrowed",
         threading: "single-threaded",
         errors: "exception",
+        encoding: "utf8",
       },
     },
   });

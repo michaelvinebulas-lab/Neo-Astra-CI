@@ -1,8 +1,8 @@
 //! Language edition selected by a project manifest or compiler request.
 //!
-//! Editions select syntax behavior. The `1.1.0` cleanup introduces the `0.2`
-//! edition; the default remains `0.1` so every existing source and caller keeps
-//! its current behavior.
+//! Editions select syntax behavior. The `1.1.0` cleanup introduced the `0.2`
+//! edition; the language default remains `0.1` so existing sources keep their
+//! behavior. The formatter defaults to canonical `0.2` spellings.
 
 use std::fmt;
 use std::str::FromStr;
@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 /// Language edition.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edition {
-    /// The v0.1 language. This is the default.
+    /// The v0.1 language. This is the language default.
     #[default]
     #[serde(rename = "0.1")]
     V0_1,
-    /// The cleaned v0.2 language selected by `edition = "0.2"`.
+    /// The cleaned v0.2 language, selected by `edition = "0.2"`.
     #[serde(rename = "0.2")]
     V0_2,
 }

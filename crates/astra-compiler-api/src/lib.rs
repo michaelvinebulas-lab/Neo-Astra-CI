@@ -556,7 +556,7 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
         "stringsModel": request.strings_model,
     });
 
-    if request.mode.is_none() && !project_inference.is_ok() {
+    if !project_inference.is_ok() {
         let mut module_results: Vec<ModuleCheckResult> = request
             .sources
             .iter()
@@ -855,7 +855,7 @@ pub fn compile_project(request: &ProjectCompileRequest) -> ProjectCompileRespons
         .mode
         .unwrap_or_else(|| project_inference.resolved_mode());
 
-    if request.mode.is_none() && !project_inference.is_ok() {
+    if !project_inference.is_ok() {
         return ProjectCompileResponse {
             api_version: API_VERSION.to_owned(),
             ok: false,
@@ -1451,6 +1451,12 @@ fn parse_migrate_request(params: Option<Value>) -> Result<MigrateRequest, String
     let params = params.ok_or_else(|| "Missing params.".to_owned())?;
     let request: MigrateRequest =
         serde_json::from_value(params).map_err(|error| format!("Invalid params: {error}"))?;
+    if request.api_version != API_VERSION {
+        return Err(format!(
+            "Unsupported apiVersion '{}'; expected '{}'.",
+            request.api_version, API_VERSION
+        ));
+    }
     Ok(request)
 }
 
@@ -1755,7 +1761,7 @@ mod tests {
     }
 
     #[test]
-    fn format_accepts_explicit_edition_and_defaults_to_v0_1() {
+    fn format_accepts_explicit_edition_and_defaults_to_v0_2() {
         let base = r#"{"jsonrpc":"2.0","id":"fmt","method":"format","params":{"apiVersion":"1.0","source":{"path":"src/main.ns","text":"pub fn f() { var x = 1 }\n"},"target":"js""#;
         let default_output = process_json(&format!("{base}}}}}"));
         let explicit_output = process_json(&format!("{base},\"edition\":\"0.2\"}}}}"));

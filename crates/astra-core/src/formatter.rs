@@ -16,9 +16,17 @@ use crate::parser::{ParseOptions, ParseResult, parse_with_comments_with_options}
 /// Formatter options. Edition `0.2` emits canonical spellings (`fail`, `?`,
 /// `::<...>`, and `@mode(...)` / `@memory(...)`); edition `0.1` preserves the
 /// legacy spellings.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatOptions {
     pub edition: Edition,
+}
+
+impl Default for FormatOptions {
+    fn default() -> Self {
+        Self {
+            edition: Edition::V0_2,
+        }
+    }
 }
 
 /// Formats source with the default options.
@@ -64,7 +72,7 @@ pub fn format_module_with_options(module: &Module, source: &str, options: Format
 /// Formats a parsed module with an explicit comment list.
 #[must_use]
 pub fn format_module_with_comments(module: &Module, source: &str, comments: &[Comment]) -> String {
-    format_module_with_comments_edition(module, source, comments, Edition::default())
+    format_module_with_comments_edition(module, source, comments, FormatOptions::default().edition)
 }
 
 /// Formats a parsed module with an explicit comment list and edition.
@@ -946,7 +954,12 @@ impl<'a> Formatter<'a> {
                         let previous_indent = self.current_indent;
                         self.current_indent = arm_indent;
                         match &arm.body {
-                            MatchArmBody::Expr(expression) => self.write_expr(expression, 0),
+                            MatchArmBody::Expr(expression) => {
+                                self.write_expr(expression, 0);
+                                if self.edition == Edition::V0_2 {
+                                    self.output.push(',');
+                                }
+                            }
                             MatchArmBody::Block(block) => self.write_block(block, arm_indent),
                         }
                         self.current_indent = previous_indent;
@@ -1406,6 +1419,16 @@ mod tests {
         .unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"))
     }
 
+    fn format_v01(source: &str) -> String {
+        format_source_with_options(
+            source,
+            FormatOptions {
+                edition: Edition::V0_1,
+            },
+        )
+        .unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"))
+    }
+
     #[test]
     fn formats_canonical_keywords_and_spacing() {
         let source = r#"
@@ -1515,7 +1538,7 @@ fn run() -> i32 {
     !Error("x")
 }
 "#;
-        let formatted = format_source(source).unwrap();
+        let formatted = format_v01(source);
         assert!(formatted.contains("identity<i32>(1)!"), "{formatted}");
         assert!(formatted.contains("!Error(\"x\")"), "{formatted}");
     }
@@ -1537,7 +1560,7 @@ fn run() -> i32 {
     #[test]
     fn formats_scoped_blocks_with_header_semicolon() {
         let source = "module app.main\nfn f() {\n    {@mode:core; let x = 1; let y = 2}\n}\n";
-        let formatted = format_source(source).unwrap();
+        let formatted = format_v01(source);
         assert!(formatted.contains("{@mode:core;"));
         assert!(formatted.contains("let x = 1; let y = 2"));
     }
@@ -1583,7 +1606,7 @@ fn classify(value: Option<i32>) -> str {
     }
 }
 "#;
-        let formatted = format_source(source).unwrap();
+        let formatted = format_v01(source);
         assert!(formatted.contains("    match value {"));
         assert!(formatted.contains("        Some(0) => \"zero\""));
     }
@@ -1602,7 +1625,7 @@ fn classify(value: Option<i32>) -> str {
     fn preserves_comments_in_empty_blocks_and_scopes() {
         let source =
             "fn f() {\n    // only\n}\nfn g() {\n    {@mode:core;\n        // scoped\n    }\n}\n";
-        let formatted = format_source(source).unwrap();
+        let formatted = format_v01(source);
         assert!(formatted.contains("fn f() {\n    // only\n}"));
         assert!(formatted.contains("{@mode:core;\n        // scoped\n    }"));
     }
@@ -1627,7 +1650,7 @@ fn classify(status: Status) -> i32 {
     }
 }
 "#;
-        let formatted = format_source(source).unwrap();
+        let formatted = format_v01(source);
         assert!(formatted.contains("struct User {\n    // identifier\n    id: u64 // trailing\n}"));
         assert!(formatted.contains("enum Status {\n    // success\n    Ok\n}"));
         assert!(formatted.contains("        // arm\n        Status.Ok => 1 // result"));
@@ -1672,13 +1695,13 @@ fn f() {
     }
 }
 "#;
-        let formatted = format_source(source).unwrap();
+        let formatted = format_v01(source);
         assert!(formatted.contains("module app.main // module"));
         assert!(formatted.contains("struct Empty {\n    // fieldless\n}"));
         assert!(formatted.contains("enum Nothing {\n    // variantless\n}"));
         assert!(formatted.contains("foreign module ext {\n    // externals\n}"));
         assert!(formatted.contains("{@mode:core;\n        // scoped\n    }"));
-        let second = format_source(&formatted).unwrap();
+        let second = format_v01(&formatted);
         assert_eq!(formatted, second);
     }
 

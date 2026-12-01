@@ -1,9 +1,16 @@
 //! Stress tests — FMT-001 Canonical AST formatter, FMT-002 Comment preservation.
 
-use astra_core::formatter::format_source;
+use astra_core::edition::Edition;
+use astra_core::formatter::{FormatOptions, format_source_with_options};
 
 fn fmt(source: &str) -> String {
-    format_source(source).unwrap_or_else(|e| panic!("format failed: {e:?}\nsource:\n{source}"))
+    format_source_with_options(
+        source,
+        FormatOptions {
+            edition: Edition::V0_1,
+        },
+    )
+    .unwrap_or_else(|e| panic!("format failed: {e:?}\nsource:\n{source}"))
 }
 
 fn idempotent(source: &str) {
