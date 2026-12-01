@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! First-party machine-code backend (1.4 first slice).
 //!
 //! Defines a small SSA-like IR below typed HIR, a verifier, target

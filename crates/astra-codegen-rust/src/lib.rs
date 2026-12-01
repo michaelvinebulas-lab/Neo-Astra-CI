@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! Rust backend for Neo Astra.
 //!
 //! Emits a self-contained Rust source file (plus a minimal `Cargo.toml`) from

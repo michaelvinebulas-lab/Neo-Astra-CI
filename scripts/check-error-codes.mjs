@@ -101,6 +101,10 @@ const plannedCodes = new Set([
   "NS2015", // deprecated v0.1 spellings, Phase 3 parser + Phase 4 lint
   "NS5008", // SUITE-01 target/mode compatibility matrix
   "NS5009", // SUITE-01 unknown target name
+  "NS8006", // Rust toolchain resolution failure
+  "NS8030", // cross-module generic call unsupported by C backend
+  "NS8031", // duplicate script export symbol
+  "NS8100", // machine-code backend unsupported construct
 ]);
 
 function codeRows(text) {

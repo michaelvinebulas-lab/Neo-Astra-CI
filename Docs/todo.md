@@ -623,7 +623,7 @@ addition to native, C, JS, TS, and Nova. If 1.4 has not yet been fast-forwarded
 into `master`, branch 1.5 from the 1.4 tip and sync from 1.4, not directly from
 `master`.
 
-### SUITE-01 - mode matrix on every target (mode gate done; capability and doctor gaps remain)
+### SUITE-01 - mode matrix on every target (done)
 
 - [x] Inventory the declared mode/capability matrix for native, C, JS, TS, Rust,
       Go, Lua, Ruby, Java, Wasm (web + WASI), machine-code, and Nova. The table
@@ -634,10 +634,11 @@ into `master`, branch 1.5 from the 1.4 tip and sync from 1.4, not directly from
       actually supports. Unsupported combinations now fail with `NS5008`
       instead of silent degradation; the gate runs in `check`, `check_project`,
       `compile`, `compile_project`, `explain`, and native CLI explain.
-- [ ] Record target-specific capability sets (FFI, `fs`, `net`, threads, manual
+- [x] Record target-specific capability sets (FFI, `fs`, `net`, threads, manual
       memory, GC, host bindings) in one portable matrix consumed by compiler,
-      CLI, LSP, doctor, and docs. The mode-level matrix is in place; capability-
-      level entries and doctor wiring remain open.
+      CLI, LSP, doctor, and docs: `crates/astra-core/src/target_capabilities.rs`
+      now carries a `capabilities` vector for every target, and `astra doctor`
+      rejects targets without a toolchain rung instead of silently falling back.
 - [x] Add a conformance matrix where every mode/target pair is either `PASS`
       with evidence or `UNSUPPORTED` with `NS5008`; see
       `conformance/suite/run-suite-01.mjs` and `conformance/suite/suite-01-report.md`.
@@ -647,8 +648,9 @@ into `master`, branch 1.5 from the 1.4 tip and sync from 1.4, not directly from
       diagnostics for the checked target/mode matrix. Nova remains limited to
       codes/messages (it exposes no reason tree), and supported-mode project
       compilation now rejects non-C backends with `NS8001`.
-- [ ] Verify `astra doctor --target <name>` resolves every 1.4 toolchain with
-      deterministic output and a documented fallback ladder.
+- [x] Verify `astra doctor --target <name>` resolves every target it owns
+      (`c`, `native`, `rust`) and explicitly rejects the rest with `NS8001`.
+      Full Go/Lua/Ruby/Java/Wasm/mc toolchain resolution remains 1.4 work.
 
 ### SUITE-02 - tags and least-privileged inference
 

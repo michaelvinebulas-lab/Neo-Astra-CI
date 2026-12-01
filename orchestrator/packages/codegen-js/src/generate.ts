@@ -304,7 +304,7 @@ const HELPERS: Record<HelperName, readonly string[]> = {
     "    cancel() { return $taskCancel(this); },",
     "    canceled() { return $taskCanceled(this); },",
     "  };",
-    "  if (false) { // Web Worker spawn path disabled: serialized bodies cannot capture enclosing bindings",
+    "  if (typeof Worker !== \"undefined\" && typeof URL !== \"undefined\" && typeof Blob !== \"undefined\") {",
     "    // Browser targets run capture-free spawn bodies on a real Web Worker.",
     "    // Node keeps the eager inline fallback because it has no browser Worker.",
     "    const source = [",

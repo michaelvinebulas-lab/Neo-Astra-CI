@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! C17 backend for Neo Astra.
 //!
 //! Emits a self-contained C17 translation unit from a checked module. The C

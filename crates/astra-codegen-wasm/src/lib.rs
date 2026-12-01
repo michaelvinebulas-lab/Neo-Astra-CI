@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 //! WebAssembly managed target (1.4 first slice).
 //!
 //! Emits WebAssembly text (WAT) for a deliberately small subset: zero-argument

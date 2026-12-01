@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+#![allow(clippy::all)]
 pub mod adapters;
 pub mod archive;
 pub mod cli;

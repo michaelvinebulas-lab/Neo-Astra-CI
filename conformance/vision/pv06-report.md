@@ -1,6 +1,6 @@
 # PV-06 evidence report
 
-Generated: 2026-12-01T16:15:47.404Z
+Generated: 2026-12-01T18:20:14.180Z
 Sources: `conformance/vision/pv06-ffi.ns`, `pv06-fallible.ns`.
 Bindings: `conformance/vision/pv06/{math-bridge.js,math_lib.c}`.
 

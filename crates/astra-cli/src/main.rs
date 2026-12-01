@@ -167,31 +167,6 @@ impl ProjectManifests {
             .and_then(Mode::parse)
     }
 
-    fn source_check_target(&self) -> String {
-        let target = if self.build_present {
-            self.build_default_target()
-                .unwrap_or_else(|| "js".to_owned())
-        } else {
-            "native".to_owned()
-        };
-        match target.as_str() {
-            "native" | "c" => "c".to_owned(),
-            "ts" => "ts".to_owned(),
-            "rust" => "rust".to_owned(),
-            "go" => "go".to_owned(),
-            "lua" => "lua".to_owned(),
-            "ruby" => "ruby".to_owned(),
-            "java" => "java".to_owned(),
-            "wasm" => "wasm".to_owned(),
-            "wasm-web" | "wasm32-web" => "wasm-web".to_owned(),
-            "wasm-wasi" | "wasm32-wasi" => "wasm-wasi".to_owned(),
-            "mc" => "mc".to_owned(),
-            "mc-x86_64" | "native-mc" => "mc-x86_64".to_owned(),
-            "mc-aarch64" => "mc-aarch64".to_owned(),
-            _ => "js".to_owned(),
-        }
-    }
-
     fn integer_policy(&self) -> IntegerPolicy {
         match self
             .build
@@ -1341,6 +1316,35 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|_| ".".to_owned());
 
+    if !matches!(target.as_str(), "c" | "native" | "rust") {
+        if json {
+            #[derive(serde::Serialize)]
+            struct DoctorFailure {
+                ok: bool,
+                error: ReportedDiagnostic,
+            }
+            let failure = DoctorFailure {
+                ok: false,
+                error: reported_json(
+                    "NS8001",
+                    "error",
+                    &format!("Target '{}' is not supported by astra doctor.", target),
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&failure).unwrap_or_default()
+            );
+        } else {
+            eprintln!("astra-native: target '{target}' is not supported by astra doctor.");
+        }
+        return ExitCode::FAILURE;
+    }
+
     if target == "rust" {
         let result = astra_toolchain::rust::doctor_rust(
             &astra_toolchain::doctor::SystemProbe,
@@ -2021,7 +2025,7 @@ fn cmd_explain(args: &[String]) -> ExitCode {
     };
     if is_error_code(&file) {
         eprintln!(
-            "error: explanations are not bundled in this build; see spec-v0.1.md §14 or spec-v0.2.md §6"
+            "error: explanations are not bundled in this build; see spec-v0.1.md ┬º14 or spec-v0.2.md ┬º6"
         );
         return ExitCode::FAILURE;
     }
