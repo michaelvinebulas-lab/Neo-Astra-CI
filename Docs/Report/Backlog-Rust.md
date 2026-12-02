@@ -64,22 +64,35 @@ that `astra build` will not invoke it. Closing this before any language work
 means every later item can be proven by building a real program instead of by
 substring assertions.
 
-- [ ] **Wire `astra build --target rust`.** **[verified]** `build.rs:243`
-      rejects every backend other than `c`, `native`, `js`, `ts` with `NS8001`
-      ("native build currently supports 'c', 'native', 'js', and 'ts'
-      backends"). There is no `rustc`, `cargo`, or `codegen_rust` reference
-      anywhere in `build.rs`. Rust is not wired in at all.
+- [x] **Wire `astra build --target rust`.** **Done** (`33ebed7`). Previously
+      `build.rs:243` rejected every backend other than `c`, `native`, `js`, `ts`
+      with `NS8001`, and there was no `rustc`, `cargo`, or `codegen_rust`
+      reference anywhere in `build.rs`.
+      Now: `rust` is admitted to the target and backend gates, both compile
+      requests carry the real target instead of a hardcoded `c`, the
+      `rust-source` / `rust-manifest` artifacts are written to `src/main.rs`
+      and `Cargo.toml`, `rustc` resolves through the existing
+      `astra-toolchain` ladder, and `cargo build --release` produces the
+      binary, whose path is found by reading the package name from the
+      generated manifest.
+      **Proven by a real build and run**, not substring checks: the binary
+      prints `hello from rust`, the JSON report names `backend: "rust"` and
+      points at the real output, native C still builds, `doctor --target rust`
+      still resolves rustc, library emit rejects with a clear `NS8001`, and a
+      multi-module Rust build fails with `NS8001` + hint while emitting no
+      `.c` files (the guard against silently compiling C).
       *Files:* `crates/astra-cli/src/build.rs` **(shared)**.
 
-- [ ] **Stop `backend_for_target` from lying.** **[verified]** `build.rs:1099`
-      maps `rust`→`rust`, and also claims `go`, `lua`, `ruby`, `java`, `wasm`,
-      `mc`. But that function is only used to populate report metadata in
-      `fatal_report`, so a failed build still reports `backend: "rust"`. Either
-      make it true by wiring the backends, or restrict it to backends that
-      actually build.
+- [ ] **Stop `backend_for_target` from lying.** **[partially fixed** (`33ebed7`)
+      made `rust` truthful; the rest still overstates**]** `build.rs` maps
+      `go`, `lua`, `ruby`, `java`, `wasm`, `mc` as well, but that function only
+      populates report metadata in `fatal_report`, so a failed build still
+      reports that backend. Either wire each one (Go is the natural next, and
+      `Backlog-C.md`'s owner is not touching it) or restrict the map to
+      backends that actually build.
       *Files:* `crates/astra-cli/src/build.rs` **(shared)**.
       **This is a correctness issue, not polish — the build report currently
-      asserts support that does not exist.**
+      asserts support that does not exist for six backends.**
 
 - [ ] **Confirm `astra doctor --target rust` still passes.** **[verified]**
       `main.rs:1319` allows `c | native | `rust``. Rust already works; Go does
@@ -212,12 +225,18 @@ substring assertions.
 
 ## Suggested order
 
-1. IV.1 — wire `astra build --target rust`. Unblocks real verification for
-   everything else.
+1. ~~IV.1 — wire `astra build --target rust`~~ **Done** (`33ebed7`). Everything
+   below can now be proven with a real `astra build`.
 2. IV.2 — stop `backend_for_target` from reporting support that does not exist.
+   `rust` is now truthful; `go`, `lua`, `ruby`, `java`, `wasm`, `mc` are not.
 3. IV.6 — resolve the `rustc`-test contradiction, so we know whether the test
    story is real.
 4. II.2 / I.x — the language gaps, each provable with a real `astra build`.
 
 Do not start IV.7 (foreign crate linking) or any `Task`/`Channel` work before
-step 1 lands.
+step 1 lands — it has landed.
+
+**Next concrete candidate:** IV.2 is a small, self-contained fix in a file I
+already own the Rust side of, and it removes a genuine lie from the build
+report. After that, I.1-class language gaps become worth doing because each can
+now be demonstrated end to end rather than asserted.
