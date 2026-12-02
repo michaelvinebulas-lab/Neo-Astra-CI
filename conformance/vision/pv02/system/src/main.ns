@@ -1,0 +1,9 @@
+// PV-02 system consumer, the tag adds the system capability; lib.util is unchanged.
+@tags(fs)
+module app.system
+
+import { classify } from "lib.util"
+
+pub fn main() {
+    println(classify(-1))
+}

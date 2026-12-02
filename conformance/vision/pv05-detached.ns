@@ -1,0 +1,8 @@
+// PV-05 detached-task boundary: there is no portable detach syntax. Keeping a
+// Task handle by sending it through a channel is rejected with NS4019, which is
+// the enforced form of "tasks stay inside their scope".
+module app.detached
+
+pub fn main() {
+    let channel = Channel.create<Task<i32>>()
+}

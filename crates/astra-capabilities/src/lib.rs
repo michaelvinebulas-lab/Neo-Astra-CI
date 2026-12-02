@@ -25,6 +25,10 @@ pub const MODE_REQUIREMENT: &str = "NS5001";
 pub const MODE_WIDENING: &str = "NS5002";
 /// A capability tag requires a mode that is not currently available.
 pub const CAPABILITY_REQUIREMENT: &str = "NS5003";
+/// A capability tag is not a built-in and is not declared in the manifest.
+pub const UNKNOWN_CAPABILITY_TAG: &str = "NS5010";
+/// A built-in capability tag used a non-canonical case variant.
+pub const BUILTIN_CAPABILITY_CASE: &str = "NS5011";
 
 /// Why a mode requirement exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -645,16 +649,16 @@ impl Analyzer {
                     self.other_reasons.extend(usage.reasons);
                 }
                 ast::ItemKind::ScriptBlock(script) => {
-                    if let Some(mode) = Mode::parse(&script.mode) {
-                        if mode != Mode::Core {
-                            usage.require(
-                                mode,
-                                ModeReasonKind::ForeignModule,
-                                script.span,
-                                format!("foreign script '{}'", script.name),
-                                Some("ffi".to_owned()),
-                            );
-                        }
+                    if let Some(mode) = Mode::parse(&script.mode)
+                        && mode != Mode::Core
+                    {
+                        usage.require(
+                            mode,
+                            ModeReasonKind::ForeignModule,
+                            script.span,
+                            format!("foreign script '{}'", script.name),
+                            Some("ffi".to_owned()),
+                        );
                     }
                     self.other_mode = join_or_keep(self.other_mode, usage.mode);
                     self.other_reasons.extend(usage.reasons);
@@ -846,6 +850,11 @@ impl Analyzer {
             ast::ExprKind::Index { target, index } => {
                 let mut usage = self.walk_expr(target, explicit);
                 usage.join(self.walk_expr(index, explicit));
+                usage
+            }
+            ast::ExprKind::Range { start, end, .. } => {
+                let mut usage = self.walk_expr(start, explicit);
+                usage.join(self.walk_expr(end, explicit));
                 usage
             }
             ast::ExprKind::Member { target, .. } => self.walk_expr(target, explicit),

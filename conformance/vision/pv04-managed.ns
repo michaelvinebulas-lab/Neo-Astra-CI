@@ -1,0 +1,7 @@
+// PV-04 managed baseline. GC reclaims the array; the program cannot observe when.
+module app.main
+
+pub fn main() {
+    let values = [1, 2, 3]
+    println(values[1])
+}

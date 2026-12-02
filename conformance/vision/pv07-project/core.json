@@ -1,0 +1,8 @@
+{
+  "package": { "name": "pv07-app", "version": "1.0.0", "edition": "0.1" },
+  "dependencies": {
+    "local": { "source": "path", "path": "packages/local" },
+    "web-dep": { "source": "path", "path": "packages/webdep", "targets": ["web"] },
+    "native-dep": { "source": "path", "path": "packages/nativedep", "targets": ["native"] }
+  }
+}

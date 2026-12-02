@@ -4,3 +4,5 @@ target/
 .tools/
 *.tsbuildinfo
 .DS_Store
+test_comparison/
+fuzz/

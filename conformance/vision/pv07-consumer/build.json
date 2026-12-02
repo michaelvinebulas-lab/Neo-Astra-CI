@@ -1,0 +1,8 @@
+{
+  "build": { "defaultTarget": "web" },
+  "targets": {
+    "web": { "backend": "js", "mode": "web" },
+    "native": { "backend": "c", "mode": "core" }
+  },
+  "nova": { "entry": "src/main.ns" }
+}

@@ -1,0 +1,10 @@
+// PV-04 boundary rule: a manual allocation of a GC-managed element type is
+// rejected with NS6002 (spec-v0.1.md §8.4).
+module app.bad
+
+pub fn main() {
+    {@memory:manual;
+        let buf = Memory.alloc<str>(1)
+        Memory.free(buf)
+    }
+}

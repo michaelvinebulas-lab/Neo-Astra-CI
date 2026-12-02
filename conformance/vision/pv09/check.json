@@ -1,0 +1,10 @@
+{
+  "manifest": {
+    "path": "<project>\\valid\\core.json",
+    "name": "core.json",
+    "format": "json"
+  },
+  "package": "pv09_probe",
+  "ok": true,
+  "diagnostics": []
+}

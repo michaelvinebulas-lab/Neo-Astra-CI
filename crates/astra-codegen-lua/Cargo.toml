@@ -1,0 +1,14 @@
+[package]
+name = "astra-codegen-lua"
+version = "1.2.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Standalone workspace so this isolated crate can be built without editing the
+# root workspace manifest.
+[dependencies]
+astra-core = { path = "../astra-core" }
+
+[dev-dependencies]
+tempfile = "3"

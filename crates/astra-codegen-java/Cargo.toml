@@ -1,0 +1,13 @@
+[package]
+name = "astra-codegen-java"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# This crate is an isolated 1.4 language-surface experiment. It intentionally
+# does not join the root workspace, so no shared manifest or lockfile changes.
+[dependencies]
+astra-core = { path = "../astra-core" }
+
+[dev-dependencies]
+tempfile = "3"

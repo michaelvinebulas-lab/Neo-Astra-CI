@@ -1,0 +1,876 @@
+//! Structural tests for the Go backend first slice.
+//!
+//! The `go` toolchain is deliberately not required: these tests assert the
+//! emitted strings, the stable rejection codes, and determinism.
+
+use astra_codegen_go::{generate, BackendError, GeneratedGo, GoModule, IntegerPolicy, TARGET};
+use astra_core::ast::{ExprKind, Module, StmtKind};
+use astra_core::checker::{check_source, CheckOptions, TypeAnnotation};
+use astra_core::edition::Edition;
+use astra_core::mode::Mode;
+use astra_core::parser::{parse, parse_with_options, ParseOptions};
+use astra_core::span::Span;
+use astra_core::types::Type;
+use std::process::Command;
+
+fn go_module(ast: Module, policy: IntegerPolicy, manual: bool) -> GoModule {
+    let name = if ast.name.is_empty() {
+        "app.test".to_owned()
+    } else {
+        ast.name.join(".")
+    };
+    GoModule {
+        name,
+        ast,
+        hir: astra_core::hir::Module {
+            name: "app.test".to_owned(),
+            ..Default::default()
+        },
+        annotations: Vec::new(),
+        manual_memory_scopes: if manual {
+            vec![Span::new(0, 1)]
+        } else {
+            Vec::new()
+        },
+        integer_policy: policy,
+    }
+}
+
+fn try_emit_source(
+    source: &str,
+    policy: IntegerPolicy,
+    manual: bool,
+) -> Result<GeneratedGo, String> {
+    try_emit_with(source, policy, manual, false)
+}
+
+/// `0.2` is required for range expressions and the `?` propagate operator.
+fn try_emit_v02(source: &str) -> Result<GeneratedGo, String> {
+    try_emit_with(source, IntegerPolicy::Wrapping, false, true)
+}
+
+fn try_emit_with(
+    source: &str,
+    policy: IntegerPolicy,
+    manual: bool,
+    v02: bool,
+) -> Result<GeneratedGo, String> {
+    let ast = if v02 {
+        parse_with_options(
+            source,
+            ParseOptions {
+                edition: Edition::V0_2,
+            },
+        )
+    } else {
+        parse(source)
+    }
+    .unwrap_or_else(|error| panic!("parse failed for {source:?}: {error:?}"));
+    generate(&go_module(ast, policy, manual))
+        .map_err(|error| format!("{}: {}", error.code, error.message))
+}
+
+fn emit(source: &str) -> GeneratedGo {
+    try_emit_source(source, IntegerPolicy::Wrapping, false).expect("emission should succeed")
+}
+
+/// Emits from a checked module so annotations drive type-directed lowering.
+fn try_emit_checked(source: &str, edition: Edition) -> Result<GeneratedGo, BackendError> {
+    try_emit_checked_mode(source, edition, Mode::Core)
+}
+
+/// `try_emit_checked` with an explicit mode, for sources that declare a
+/// `foreign module io` (which requires system mode).
+fn try_emit_checked_mode(
+    source: &str,
+    edition: Edition,
+    mode: Mode,
+) -> Result<GeneratedGo, BackendError> {
+    let checked = check_source(source, CheckOptions::new(mode).with_edition(edition))
+        .unwrap_or_else(|diagnostics| panic!("check failed for {source:?}: {diagnostics:?}"));
+    let name = if checked.module.name.is_empty() {
+        "app.test".to_owned()
+    } else {
+        checked.module.name.clone()
+    };
+    let ast = parse_with_options(source, ParseOptions { edition })
+        .unwrap_or_else(|error| panic!("parse failed for {source:?}: {error:?}"));
+    generate(&GoModule {
+        name,
+        ast,
+        hir: checked.module,
+        annotations: checked.annotations,
+        manual_memory_scopes: checked.manual_memory_scopes,
+        integer_policy: IntegerPolicy::Wrapping,
+    })
+}
+
+fn try_emit_with_annotations(
+    source: &str,
+    annotations: Vec<TypeAnnotation>,
+) -> Result<GeneratedGo, BackendError> {
+    let ast = parse(source).unwrap_or_else(|error| panic!("parse failed: {error:?}"));
+    generate(&GoModule {
+        name: "app.test".to_owned(),
+        ast,
+        hir: astra_core::hir::Module {
+            name: "app.test".to_owned(),
+            ..Default::default()
+        },
+        annotations,
+        manual_memory_scopes: Vec::new(),
+        integer_policy: IntegerPolicy::Wrapping,
+    })
+}
+
+fn expect_rejected(source: &str, code: &str) {
+    let error = try_emit_source(source, IntegerPolicy::Wrapping, false)
+        .expect_err("source should be rejected");
+    assert!(error.contains(code), "{source} -> {error}");
+}
+
+fn first_expr_span(module: &Module, name: &str) -> Span {
+    for item in &module.items {
+        if let astra_core::ast::ItemKind::Function(function) = &item.kind {
+            for statement in &function.body.statements {
+                if let StmtKind::Let { value, .. } = &statement.kind {
+                    if matches!(&value.kind, ExprKind::Identifier(found) if found == name) {
+                        return value.span;
+                    }
+                }
+            }
+        }
+    }
+    panic!("no expression found for {name}");
+}
+
+#[test]
+fn hello_world_emits_package_main_and_entry_wrapper() {
+    let generated = emit("pub fn main() -> i32 { println(\"hello, go\"); return 0 }");
+    assert!(generated
+        .source
+        .contains("// Generated by astra-codegen-go."));
+    assert!(generated.source.contains("package main"));
+    assert!(generated.source.contains("func Main() int32 {"));
+    assert!(generated.source.contains("astraPrintln(\"hello, go\")"));
+    assert!(generated.source.contains("return 0"));
+    assert!(generated.source.contains("os.Exit(int(Main()))"));
+    assert_eq!(generated.target, TARGET);
+    assert_eq!(generated.target, "go");
+    assert!(generated.manifest.contains("module test"));
+    assert!(generated.manifest.contains("go 1.21"));
+}
+
+#[test]
+fn params_returns_and_error_effects_use_go_error_pairs() {
+    let generated = emit(
+        "fn add(a: i32, b: i32) -> i32 { return a + b }\n\
+         fn divide(a: i32, b: i32) -> i32 ! ParseIntError { return a / b }\n\
+         pub fn main() -> i32 { return 0 }",
+    );
+    assert!(generated
+        .source
+        .contains("func Add(a int32, b int32) int32 {"));
+    assert!(generated
+        .source
+        .contains("func Divide(a int32, b int32) (int32, error) {"));
+    assert!(generated.source.contains("return (a) + (b)"));
+    assert!(generated.source.contains("return (a) / (b), nil"));
+}
+
+#[test]
+fn control_flow_and_ranges_emit_go_loops() {
+    let generated = try_emit_v02(
+        "pub fn main() -> i32 {\n\
+             let mut total = 0\n\
+             if total > 0 { total = total + 1 } else { total = total - 1 }\n\
+             while total < 3 { total = total + 1 }\n\
+             for i in 0..3 { total = total + i }\n\
+             for j in 0..=3 { total = total + j }\n\
+             for value in [1, 2, 3] { total = total + value }\n\
+             return total\n\
+         }",
+    )
+    .expect("emission should succeed");
+    assert!(generated.source.contains("if (total) > (0) {"));
+    assert!(generated.source.contains("} else {"));
+    assert!(generated.source.contains("for (total) < (3) {"));
+    // Range loops declare the counter with its element width and increment it
+    // inside the body, so the loop variable keeps the width the checker
+    // inferred instead of defaulting to Go's `int`.
+    assert!(generated.source.contains("var i int32 = 0"));
+    assert!(generated.source.contains("for i < 3 {"));
+    assert!(generated.source.contains("var j int32 = 0"));
+    assert!(generated.source.contains("for j <= 3 {"));
+    assert!(generated.source.contains("for _, value := range"));
+}
+
+#[test]
+fn literals_collections_and_patterns_emit_go_constructs() {
+    let generated = emit(
+        "struct Profile { name: str, age: i32 }\n\
+         enum State { Idle, Ready(reason: str) }\n\
+         fn describe(state: i32) -> str {\n\
+             return match state {\n\
+                 0 => \"idle\"\n\
+                 _ => \"ready\"\n\
+             }\n\
+         }\n\
+         pub fn main() -> i32 {\n\
+             let profile = Profile { name: \"Ada\", age: 36 }\n\
+             let id = profile.age\n\
+             let values = [1, 2, 3]\n\
+             let scores = {\"a\": 1}\n\
+             let pair: (i32, bool) = (1, true)\n\
+             let first = values[0]\n\
+             let maybe = Some(1)\n\
+             let outcome = Ok(1)\n\
+             let failure = Err(\"bad\")\n\
+             println(describe(0))\n\
+             println(profile.name.len())\n\
+             assert(true, \"ok\")\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("type Profile struct {"));
+    assert!(source.contains("Name string"));
+    assert!(source.contains("Age int32"));
+    assert!(source.contains("type State struct {"));
+    assert!(source.contains("StateTagIdle = 0"));
+    // Integer scrutines dispatch through an if/else chain. Go's semicolon
+    // insertion requires the closing brace of one arm to share the line with
+    // the next arm's `else`.
+    assert!(source.contains("if __astra_tmp_1 =="));
+    assert!(source.contains("} else {"));
+    assert!(!source.contains("switch __astra_tmp_1"));
+    assert!(source.contains("Profile{Name: \"Ada\", Age: 36}"));
+    assert!(source.contains("[]interface{}{1, 2, 3}"));
+    assert!(source.contains("map[interface{}]interface{}{\"a\": 1}"));
+    assert!(source.contains("astraTuple2(1, true)"));
+    assert!(source.contains("(values)[0]"));
+    assert!(source.contains("astraSome[interface{}](1)"));
+    assert!(source.contains("astraOk[interface{}](1)"));
+    assert!(source.contains("astraErr[interface{}](\"bad\")"));
+    assert!(source.contains("len(profile.Name)"));
+    assert!(source.contains("astraAssert(true, \"ok\")"));
+}
+
+#[test]
+fn mutation_builtins_and_foreign_modules_emit_go_calls() {
+    let generated = emit(
+        "foreign module host { fn add(a: i32, b: i32) -> i32 }\n\
+         pub fn main() -> i32 {\n\
+             let mut values = [1, 2]\n\
+             values.push(3)\n\
+             let mut scores = {\"a\": 1}\n\
+             scores.insert(\"b\", 2)\n\
+             scores.remove(\"a\")\n\
+             print(scores.get(\"b\"))\n\
+             println(values.len())\n\
+             println(host.add(1, 2))\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("/*\n#include <stdint.h>"));
+    assert!(source.contains("extern int32_t add(int32_t, int32_t);"));
+    assert!(source.contains("import \"C\""));
+    assert!(source.contains("values = append(values, 3)"));
+    assert!(source.contains("scores[\"b\"] = 2"));
+    assert!(source.contains("delete(scores, \"a\")"));
+    assert!(source.contains("astraPrint(astraMapGet(scores, \"b\"))"));
+    assert!(source.contains("len(values)"));
+    assert!(source.contains("astraPrintln(C.add(1, 2))"));
+}
+
+/// `io.read_int` carries a `ParseIntError` effect, so its host helper returns
+/// `(int32, error)` and every use must propagate.
+#[test]
+fn io_read_int_propagates_its_value_error_pair() {
+    let source =
+        "foreign module io { fn read_line() -> str fn read_int() -> i32 ! ParseIntError }\n\
+                  pub fn main() -> i32 ! ParseIntError {\n\
+                      let n = io.read_int()!\n\
+                      println(n)\n\
+                      return n\n\
+                  }";
+    let generated = try_emit_checked_mode(source, Edition::V0_1, Mode::System)
+        .expect("checked emission should succeed");
+    assert!(
+        generated.source.contains("func Main() (int32, error)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains(":= astraReadInt()"),
+        "expected the host helper's pair to be destructured: {}",
+        generated.source
+    );
+}
+
+/// The same program compiled and run with the real Go toolchain, reading one
+/// line from stdin. Proves the propagation is executable, not just structural.
+#[test]
+fn propagated_io_read_int_builds_and_runs_when_toolchain_is_available() {
+    if Command::new("go").arg("version").output().is_err() {
+        return;
+    }
+    let source =
+        "foreign module io { fn read_line() -> str fn read_int() -> i32 ! ParseIntError }\n\
+                  pub fn main() -> i32 ! ParseIntError {\n\
+                      let n = io.read_int()!\n\
+                      println(n)\n\
+                      return n\n\
+                  }";
+    let generated = try_emit_checked_mode(source, Edition::V0_1, Mode::System)
+        .expect("checked emission should succeed");
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("go.mod"), &generated.manifest).expect("write go.mod");
+    std::fs::write(dir.path().join("main.go"), &generated.source).expect("write main.go");
+    let binary = dir.path().join("astra-main");
+    let build = Command::new("go")
+        .arg("build")
+        .arg("-o")
+        .arg(&binary)
+        .arg(".")
+        .current_dir(dir.path())
+        .output()
+        .expect("run go build");
+    assert!(
+        build.status.success(),
+        "go build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&binary)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn();
+    let mut child = run.expect("spawn");
+    {
+        use std::io::Write as _;
+        let stdin = child.stdin.as_mut().expect("stdin");
+        stdin.write_all(b"42\n").expect("write stdin");
+    }
+    let output = child.wait_with_output().expect("wait");
+    assert_eq!(
+        output.status.code(),
+        Some(42),
+        "exit code must echo the input"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("42"),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn io_foreign_module_maps_to_embedded_host_helpers() {
+    let generated = emit(
+        "foreign module io { fn read_line() -> str fn read_int() -> i32 ! ParseIntError }\n\
+         pub fn main() -> i32 { println(io.read_line()); return 0 }",
+    );
+    assert!(generated.source.contains("astraReadLine()"));
+    assert!(generated
+        .source
+        .contains("func astraReadInt() (int32, error)"));
+    assert!(!generated.source.contains("extern "));
+}
+
+#[test]
+fn integer_policies_are_checked() {
+    for policy in [IntegerPolicy::SafeChecked, IntegerPolicy::Arbitrary] {
+        let error = try_emit_source("pub fn main() -> i32 { return 0 }", policy, false)
+            .expect_err("policy must be rejected");
+        assert!(error.contains("NS8001"), "{error}");
+        assert!(error.contains("not supported"), "{error}");
+    }
+}
+
+#[test]
+fn manual_memory_scopes_are_rejected() {
+    let error = try_emit_source(
+        "pub fn main() -> i32 { return 0 }",
+        IntegerPolicy::Wrapping,
+        true,
+    )
+    .expect_err("manual memory must be rejected");
+    assert!(error.contains("NS8001"), "{error}");
+    assert!(error.contains("memory(manual)"), "{error}");
+}
+
+#[test]
+fn unsupported_constructs_are_rejected_with_stable_codes() {
+    // Each case is (source, expected code, needs edition 0.2).
+    let cases: &[(&str, &str, bool)] = &[
+        ("fn f() { spawn || { return 1 } }", "NS8021", false),
+        (
+            "fn f() -> i32 ! NotFound { fail NotFound(\"missing\") }",
+            "NS8021",
+            true,
+        ),
+        ("fn f() { defer print(1) }", "NS8021", false),
+        ("import std.io", "NS8021", false),
+        (
+            "fn f(x: fn(i32) -> i32) -> i32 { return 0 }",
+            "NS8001",
+            false,
+        ),
+        (
+            "fn f() -> i32 ! First | Second { return 0 }",
+            "NS8001",
+            false,
+        ),
+        ("fn f(c: Channel) -> i32 { return 0 }", "NS8001", false),
+        (
+            "fn f() -> i32 ! ParseIntError { let x = 1?; return 0 }",
+            "NS8021",
+            true,
+        ),
+        (
+            "{@script:js as helper;\n\
+                 @mode(core)\n\
+                 @exports { fn value() -> i32 }\n\
+                 @impl\n\
+                 export function value() { return 1 }\n\
+             @end\n\
+             }\n\
+             pub fn main() -> i32 { return 0 }",
+            "NS8021",
+            false,
+        ),
+    ];
+    for (source, expected, v02) in cases {
+        // The helper always reports the rejection as "CODE: message".
+        let error = if *v02 {
+            try_emit_v02(source).expect_err("source should be rejected")
+        } else {
+            try_emit_source(source, IntegerPolicy::Wrapping, false)
+                .expect_err("source should be rejected")
+        };
+        assert!(error.contains(expected), "{source} -> {error}");
+    }
+}
+
+#[test]
+fn emission_is_deterministic_and_materializes_a_module() {
+    let source = "struct Item { id: u32 }\n\
+                  foreign module host { fn id() -> u32 }\n\
+                  pub fn main() -> i32 {\n\
+                      let mut values = [1, 2]\n\
+                      values.push(3)\n\
+                      println(host.id())\n\
+                      return 0\n\
+                  }";
+    let first = emit(source);
+    let second = emit(source);
+    assert_eq!(first, second);
+    assert_eq!(first.source, second.source);
+    assert_eq!(first.manifest, second.manifest);
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let go_path = dir.path().join("main.go");
+    let mod_path = dir.path().join("go.mod");
+    std::fs::write(&go_path, &first.source).expect("write main.go");
+    std::fs::write(&mod_path, &first.manifest).expect("write go.mod");
+    assert_eq!(
+        std::fs::read_to_string(&go_path).expect("read main.go"),
+        first.source
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mod_path).expect("read go.mod"),
+        first.manifest
+    );
+}
+
+#[test]
+fn maps_presence_get_index_and_contains_are_lowered_consistently() {
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             let scores = {\"a\": 1}\n\
+             println(scores.get(\"a\").is_some())\n\
+             println(scores.contains(\"a\"))\n\
+             println(scores.contains_key(\"b\"))\n\
+             println(scores[\"a\"])\n\
+             println(scores.insert(\"b\", 2).is_some())\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("astraMapGet(scores, \"a\")"), "{source}");
+    assert!(
+        source.contains("(astraMapGet(scores, \"a\")).Set"),
+        "{source}"
+    );
+    assert_eq!(source.matches("astraContains(scores,").count(), 2);
+    assert!(source.contains("astraMapIndex(scores, \"a\")"), "{source}");
+    assert!(
+        source.contains("astraMapInsert(scores, \"b\", 2)"),
+        "{source}"
+    );
+    assert!(source.contains("func astraMapGet["), "{source}");
+    assert!(source.contains("func astraMapIndex["), "{source}");
+
+    expect_rejected(
+        "pub fn main() -> i32 {\n\
+             let scores = {\"a\": 1}\n\
+             for key in scores { println(key) }\n\
+             return 0\n\
+         }",
+        "NS8021",
+    );
+}
+
+/// Fallible functions have the Go signature `(T, error)`, and a multi-value
+/// call is not a Go expression, so `expr!` / `expr?` must hoist the destructure
+/// into statements. The checker rejects an unpropagated effect, so this test
+/// emits from a hand-built module to reach the backend directly.
+#[test]
+fn propagated_error_effect_calls_lower_to_value_error_pairs() {
+    let source = "struct Boom { reason: str }\nfn risky() -> i32 ! Boom {\n    return 7\n}\nfn outer() -> i32 ! Boom {\n    let v = risky()!\n    println(v)\n    return v\n}\npub fn main() -> i32 ! Boom {\n    let w = outer()!\n    println(w)\n    return w\n}";
+    let generated =
+        try_emit_checked(source, Edition::V0_1).expect("checked emission should succeed");
+    // `risky` and `outer` both return a `(value, error)` pair.
+    assert!(
+        generated.source.contains("func Risky() (int32, error)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("func Outer() (int32, error)"),
+        "{}",
+        generated.source
+    );
+    // Each propagation destructures the pair and returns early on error, and
+    // the propagated expression evaluates to the value temporary.
+    assert!(
+        generated.source.contains(", ") && generated.source.contains("!= nil {"),
+        "expected a nil-check on the destructured error: {}",
+        generated.source
+    );
+    assert!(
+        generated
+            .source
+            .lines()
+            .any(|line| line.trim_start().starts_with("return ") && line.contains(", nil")),
+        "expected `return <value>, nil` on the success path: {}",
+        generated.source
+    );
+    // No propagate operator survives to the output.
+    assert!(
+        !generated.source.contains('!') || !generated.source.contains("()!"),
+        "{}",
+        generated.source
+    );
+}
+
+/// A propagate whose operand is not an error-effect call cannot produce a
+/// `(T, error)` pair, so it is rejected rather than emitting an invalid Go
+/// assignment.
+#[test]
+fn propagating_a_non_effectful_value_is_rejected() {
+    expect_rejected(
+        "fn f() -> i32 ! ParseIntError { let x = 1!; return 0 }",
+        "NS8021",
+    );
+}
+
+#[test]
+fn unpropagated_error_effect_calls_are_rejected_with_ns8021() {
+    // User function with an error effect.
+    expect_rejected(
+        "fn divide(a: i32, b: i32) -> i32 ! ParseIntError { return a / b }\n\
+         pub fn main() -> i32 { println(divide(1, 2)); return 0 }",
+        "NS8021",
+    );
+    // Fallible builtins and methods.
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"1\"; println(s.to_int()); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"abc\"; println(s.slice(0, 1)); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).checked_add(2)); return 0 }",
+        "NS8021",
+    );
+    // Host and foreign functions with error effects.
+    expect_rejected(
+        "foreign module io { fn read_int() -> i32 ! ParseIntError }\n\
+         pub fn main() -> i32 { println(io.read_int()); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "foreign module host { fn get() -> i32 ! ParseIntError }\n\
+         pub fn main() -> i32 { println(host.get()); return 0 }",
+        "NS8001",
+    );
+}
+
+#[test]
+fn option_and_result_constructors_use_checked_type_arguments() {
+    let generated = try_emit_checked(
+        "struct Missing { reason: str }\n\
+         pub fn main() -> i32 {\n\
+             let none: Option<i32> = None\n\
+             let some: Option<i32> = Some(1)\n\
+             let ok: Result<i32, ParseIntError> = Ok(1)\n\
+             let bad: Result<i32, Missing> = Err(Missing { reason: \"no\" })\n\
+             return 0\n\
+         }",
+        Edition::V0_1,
+    )
+    .expect("checked emission should succeed");
+    assert!(
+        generated.source.contains("astraNone[int32]()"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("astraSome[int32](1)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("astraOk[int32](1)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("astraErr[int32]("),
+        "{}",
+        generated.source
+    );
+}
+
+#[test]
+fn value_position_if_and_block_use_iifes_while_statement_position_stays_a_statement() {
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             let picked = if true { 1 } else { 2 }\n\
+             let nested = {\n\
+                 let inner = 3\n\
+                 inner\n\
+             }\n\
+             println(picked)\n\
+             println(nested)\n\
+             if true { println(4) }\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("func() interface{} {"), "{source}");
+    assert!(source.matches("if true {").count() >= 2, "{source}");
+    assert!(source.contains("return 1"), "{source}");
+    assert!(source.contains("return inner"), "{source}");
+    assert!(source.contains("astraPrintln(4)"), "{source}");
+}
+
+#[test]
+fn checked_methods_and_unknown_methods_are_rejected() {
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).checked_sub(2)); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).wrapping_neg()); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { println((1).mystery_method()); return 0 }",
+        "NS8021",
+    );
+    let generated = emit("pub fn main() -> i32 { println((1).wrapping_mul(2)); return 0 }");
+    assert!(generated.source.contains("(1) * 2"), "{}", generated.source);
+}
+
+#[test]
+fn cgo_declarations_reject_non_ffi_safe_types_and_keep_spelling() {
+    expect_rejected(
+        "foreign module host { fn send(text: str) }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    expect_rejected(
+        "foreign module host { fn data() -> [i32] }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    expect_rejected(
+        "foreign module host { fn data() -> {str: i32} }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    expect_rejected(
+        "foreign module host { fn get() -> i32 ! ParseIntError }\npub fn main() -> i32 { return 0 }",
+        "NS8001",
+    );
+    let generated = emit(
+        "foreign module host { fn c_add(a: i32, b: i32) -> i32 }\n\
+         pub fn main() -> i32 { println(host.c_add(1, 2)); return 0 }",
+    );
+    assert!(
+        generated
+            .source
+            .contains("extern int32_t c_add(int32_t, int32_t);"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("C.c_add(1, 2)"),
+        "{}",
+        generated.source
+    );
+}
+
+#[test]
+fn export_items_and_export_as_are_rejected() {
+    expect_rejected(
+        "fn helper() -> i32 { return 1 }\nexport { helper }\npub fn main() -> i32 { return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "@export_as(\"ns_id\", T = i32)\n\
+         pub fn id<T>(value: T) -> T { return value }\n\
+         pub fn main() -> i32 { return 0 }",
+        "NS8021",
+    );
+}
+
+#[test]
+fn helper_namespace_and_generated_temporaries_are_hygienic() {
+    let generated = emit(
+        "pub fn main() -> i32 {\n\
+             let astraPrintln = 1\n\
+             let __astra_tmp_1 = 2\n\
+             let picked = match __astra_tmp_1 { 0 => 1, _ => 2 }\n\
+             println(astraPrintln)\n\
+             println(picked)\n\
+             return 0\n\
+         }",
+    );
+    let source = generated.source;
+    assert!(source.contains("astraUser_astraPrintln"), "{source}");
+    assert!(
+        source.contains("astraPrintln(astraUser_astraPrintln)"),
+        "{source}"
+    );
+    assert!(source.contains("__astra_tmp_2 :="), "{source}");
+}
+
+#[test]
+fn string_iteration_yields_runes_as_strings() {
+    // Astra iterates characters (strings, not bytes or runes), so the loop
+    // range must go through the same helper `str.chars` uses rather than
+    // ranging the Go string directly (which would yield byte offsets and
+    // rune values).
+    let generated = emit(
+        "pub fn main() -> i32 {\n    let s = \"héllo\";\n    for c in s {\n        println(c);\n    }\n    return 0\n}",
+    );
+    assert!(
+        generated.source.contains("range astraStrChars(s)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        !generated.source.contains("range s"),
+        "must not range the string directly: {}",
+        generated.source
+    );
+}
+
+#[test]
+fn string_method_effects_are_rejected() {
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"abc\"; println(s.byte_at(0)); return 0 }",
+        "NS8021",
+    );
+    expect_rejected(
+        "pub fn main() -> i32 { let s = \"abc\"; println(s.char_at(0)); return 0 }",
+        "NS8021",
+    );
+    let generated = emit("pub fn main() -> i32 { let s = \"abc\"; println(s.chars()); return 0 }");
+    assert!(
+        generated.source.contains("astraStrChars(s)"),
+        "{}",
+        generated.source
+    );
+}
+
+#[test]
+fn tuple_arities_outside_two_and_three_are_rejected() {
+    expect_rejected(
+        "pub fn main() -> i32 { let quad = (1, 2, 3, 4); println(quad.0); return 0 }",
+        "NS8001",
+    );
+}
+
+#[test]
+fn unsupported_semantic_types_are_rejected_instead_of_becoming_interface() {
+    let source = "pub fn main() -> i32 { let value = unknown; return 0 }";
+    let ast = parse(source).expect("parse should succeed");
+    let span = first_expr_span(&ast, "unknown");
+    let error = try_emit_with_annotations(
+        source,
+        vec![TypeAnnotation {
+            span,
+            ty: Type::Unknown,
+        }],
+    )
+    .expect_err("an unknown semantic type must be rejected");
+    assert!(error.code.contains("NS8001"), "{error:?}");
+}
+
+#[test]
+fn generated_go_builds_and_runs_when_toolchain_is_available() {
+    if Command::new("go").arg("version").output().is_err() {
+        return; // Go is optional on this host.
+    }
+    let generated = try_emit_checked(
+        "pub fn main() -> i32 {\n\
+             println(\"hello from go\")\n\
+             let v: Option<i32> = Some(7)\n\
+             match v {\n\
+                 Some(n) => {\n\
+                     println(n)\n\
+                 }\n\
+                 None => {\n\
+                     println(0)\n\
+                 }\n\
+             }\n\
+             let mut total = 0\n\
+             for i in 1..4 {\n\
+                 total = total + i\n\
+             }\n\
+             println(total)\n\
+             return 0\n\
+         }",
+        Edition::V0_2,
+    )
+    .expect("checked emission should succeed");
+    let directory = tempfile::tempdir().expect("tempdir");
+    std::fs::write(directory.path().join("go.mod"), &generated.manifest).expect("write go.mod");
+    std::fs::write(directory.path().join("main.go"), &generated.source).expect("write main.go");
+    let binary = directory.path().join("astra-main");
+    let build = Command::new("go")
+        .arg("build")
+        .arg("-o")
+        .arg(&binary)
+        .arg(".")
+        .current_dir(directory.path())
+        .output()
+        .expect("run go build");
+    assert!(
+        build.status.success(),
+        "go build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(binary)
+        .output()
+        .expect("run generated Go binary");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "generated Go exited badly: {stdout}");
+    assert!(stdout.contains("hello from go"), "stdout: {stdout}");
+    assert!(stdout.contains('7'), "Some binding must execute: {stdout}");
+    assert!(stdout.contains('6'), "range loop total 1+2+3: {stdout}");
+}

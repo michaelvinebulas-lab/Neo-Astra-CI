@@ -1,0 +1,12 @@
+[package]
+name = "astra-codegen-mc"
+version = "1.2.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+astra-core = { path = "../astra-core" }
+
+[dev-dependencies]
+tempfile = "3"

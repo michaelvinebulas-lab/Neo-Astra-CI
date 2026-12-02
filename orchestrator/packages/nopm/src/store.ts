@@ -6,6 +6,8 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
+  readFileSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -16,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
 import { NopmError, type Lockfile, type LockfilePackage } from "./index.js";
+import { hashPathPackage } from "./path-adapter.js";
 
 export interface StoreIndexEntry {
   readonly id: string;
@@ -74,6 +77,13 @@ async function installPackage(
     if (!existsSync(root)) {
       throw new NopmError("NP0011", `Path package '${entry.id}' is missing.`, root);
     }
+    if (entry.integrity !== null && hashPathPackage(root) !== entry.integrity) {
+      throw new NopmError(
+        "NP0011",
+        `Path package '${entry.id}' changed after the lockfile was written.`,
+        root,
+      );
+    }
     return Object.freeze({
       id: entry.id,
       source: entry.source,
@@ -91,6 +101,23 @@ async function installPackage(
       installGitCache(projectRoot, entry, storePath);
     } else {
       await downloadAndExtract(entry, storePath, options.fetchImpl ?? fetch);
+    }
+    writeFileSync(
+      join(storePath, ".astra-integrity"),
+      hashPathPackage(storePath, [".astra-integrity"]),
+      "utf8",
+    );
+  } else {
+    const sidecar = join(storePath, ".astra-integrity");
+    if (
+      !existsSync(sidecar) ||
+      readFileSync(sidecar, "utf8") !== hashPathPackage(storePath, [".astra-integrity"])
+    ) {
+      throw new NopmError(
+        "NP0011",
+        `Cached package '${entry.id}' failed its content check.`,
+        storePath,
+      );
     }
   }
 
@@ -151,18 +178,18 @@ async function downloadAndExtract(
   const bytes = Buffer.from(await response.arrayBuffer());
   verifyIntegrityBytes(bytes, entry.integrity);
 
-  const working = join(tmpdir(), `nopm-install-${process.pid}-${Date.now()}`);
+  const working = mkdtempSync(join(tmpdir(), "nopm-install-"));
   const archive = join(working, "package.tgz");
   const extracted = join(working, "extracted");
   mkdirSync(extracted, { recursive: true });
   try {
     writeFileSync(archive, bytes);
-    let result = spawnSync("tar", ["-xf", archive, "-C", extracted], {
+    let result = spawnSync("tar", ["-xf", archive, "-C", extracted], { // NOSONAR: fixed system tool name, PATH is trusted at install time
       encoding: "utf8",
       windowsHide: true,
     });
     if (result.status !== 0) {
-      result = spawnSync("unzip", ["-q", archive, "-d", extracted], {
+      result = spawnSync("unzip", ["-q", archive, "-d", extracted], { // NOSONAR: fixed system tool name, PATH is trusted at install time
         encoding: "utf8",
         windowsHide: true,
       });

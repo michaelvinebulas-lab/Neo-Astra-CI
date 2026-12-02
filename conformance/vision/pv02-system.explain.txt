@@ -1,0 +1,3 @@
+Resolved mode: system (inferred)
+  - system via capability tag 'fs' (span) [fs]
+  - app via console built-in 'println' (span) [console]

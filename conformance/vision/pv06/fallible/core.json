@@ -1,0 +1,11 @@
+{
+  "package": { "name": "pv06_fallible" },
+  "ffi": {
+    "math_lib": {
+      "native": { "source": "./math_lib.c", "type": "c-abi", "ownership": "borrowed", "threading": "any", "errors": "explicit", "encoding": "utf8" },
+      "js": { "source": "./math-bridge.js", "type": "esm", "ownership": "borrowed", "threading": "any", "errors": "explicit", "encoding": "utf8" },
+      "ts": { "source": "./math-bridge.js", "type": "esm", "ownership": "borrowed", "threading": "any", "errors": "explicit", "encoding": "utf8" }
+    }
+  }
+}
+

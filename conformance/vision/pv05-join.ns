@@ -1,0 +1,18 @@
+// PV-05 joined variant: the child is joined before scope exit, so cancellation
+// at scope exit has no observable work left to cancel on either target.
+module app.main
+
+pub fn main() {
+    let channel = Channel.create<str>()
+    let task = spawn || {
+        match channel.send("hello") {
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    match channel.receive() {
+        Ok(message) => println(message)
+        Err(_) => println("error")
+    }
+    task.join()
+}

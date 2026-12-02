@@ -1,0 +1,15 @@
+// PV-05 explicit-rejection fixture: postfix `!` inside a spawn body cannot be
+// represented by the native Task<T> slot, so the C backend rejects with NS8001
+// instead of emitting invalid C. JS/TS still support the source.
+module app.propagate
+
+pub fn main() -> () ! ChannelError {
+    let channel = Channel.create<str>()
+    spawn || {
+        channel.send("hello")!
+    }
+    match channel.receive() {
+        Ok(message) => println(message)
+        Err(_) => println("error")
+    }
+}
