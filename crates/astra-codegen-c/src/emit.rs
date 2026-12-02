@@ -13,7 +13,7 @@
 //! panic/abort. Anything beyond that slice is rejected with a stable `NS80xx`
 //! diagnostic instead of emitting incorrect C.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
 use astra_core::ast::{
@@ -217,6 +217,9 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
         pending_pattern_locals: Vec::new(),
         pending_pattern_slots: Vec::new(),
         task_defs: String::new(),
+    show_protos: String::new(),
+    show_bodies: String::new(),
+    show_seen: BTreeSet::new(),
         task_protos: Vec::new(),
     };
     e.emit_program();
@@ -366,6 +369,9 @@ pub fn emit_project(
             pending_pattern_locals: Vec::new(),
             pending_pattern_slots: Vec::new(),
             task_defs: String::new(),
+    show_protos: String::new(),
+    show_bodies: String::new(),
+    show_seen: BTreeSet::new(),
             task_protos: Vec::new(),
         };
         e.emit_program_linked(&dep_headers);
@@ -967,6 +973,16 @@ struct Emitter<'a> {
     /// Lifted thread bodies and their entry wrappers, emitted after the
     /// regular functions (prototypes are emitted up front).
     task_defs: String,
+    /// Forward declarations for the generated `astra_show_*` renderers.
+    /// Separate from the definitions because a renderer for a self-referential
+    /// type (`struct Node { next: Option<Node> }`) must be able to call its own
+    /// prototype before its body is written.
+    show_protos: String,
+    /// Definitions for the generated `astra_show_*` renderers, lifted after
+    /// code emission like `task_defs`.
+    show_bodies: String,
+    /// Type idents that already have a renderer, so each type emits exactly one.
+    show_seen: BTreeSet<String>,
     task_protos: Vec<String>,
 }
 
@@ -3326,8 +3342,15 @@ impl<'a> Emitter<'a> {
                 let elem_ty = self.elem_type_of(target);
                 let t = self.expr(target);
                 let i = self.expr(index);
-                if let Some(Type::FixedArray(_, _)) = self.type_of(target).cloned() {
-                    return format!("({t})._0[{i}]");
+                if let Some(Type::FixedArray(_, n)) = self.type_of(target).cloned() {
+                    // Bounds-checked to match the read path (see `index_c`).
+                    let bound = self.freshid("fb");
+                    let _ = writeln!(self.pre, "    size_t {bound} = (size_t)({i});");
+                    let _ = writeln!(
+                        self.pre,
+                        "    if ({bound} >= (size_t)({n})) {{ astra_panic(\"fixed array index out of bounds\"); }}"
+                    );
+                    return format!("({t})._0[{bound}]");
                 }
                 let elem_c = self.tcx.c_type(&elem_ty);
                 format!("(*({elem_c}*)astra_array_index(&({t}), {i}, sizeof({elem_c})))")
@@ -3401,6 +3424,9 @@ impl<'a> Emitter<'a> {
             pending_pattern_locals: Vec::new(),
             pending_pattern_slots: Vec::new(),
             task_defs: String::new(),
+    show_protos: String::new(),
+    show_bodies: String::new(),
+    show_seen: BTreeSet::new(),
             task_protos: Vec::new(),
         }
     }
@@ -4433,11 +4459,18 @@ impl<'a> Emitter<'a> {
             );
             return format!("(*({val_c}*){ptr})");
         }
-        // A fixed-size array indexes its inline member directly: no bounds
-        // check, no runtime call, matching `ptr`/struct field access in this
-        // backend. Out-of-range is undefined behaviour, as in C.
-        if matches!(tt, Some(Type::FixedArray(_, _))) {
-            return format!("({t})._0[{i}]");
+        // A fixed-size array indexes its inline member directly, with no runtime
+        // call — but it is still bounds-checked, because a dynamic array's
+        // `astra_array_index` panics on an out-of-range index and the two paths
+        // must not disagree about observable behavior.
+        if let Some(Type::FixedArray(_, n)) = &tt {
+            let bound = self.freshid("fb");
+            let _ = writeln!(self.pre, "    size_t {bound} = (size_t)({i});");
+            let _ = writeln!(
+                self.pre,
+                "    if ({bound} >= (size_t)({n})) {{ astra_panic(\"fixed array index out of bounds\"); }}"
+            );
+            return format!("({t})._0[{bound}]");
         }
         let elem_ty = self.elem_type_of(target);
         let elem_c = self.tcx.c_type(&elem_ty);
@@ -5935,3 +5968,4 @@ fn is_shared_capture(ty: &Type) -> bool {
     )
     // Task handles are rejected at the frontend boundary (NS4019), so the emitter never treats a Task capture as shared state.
 }
+

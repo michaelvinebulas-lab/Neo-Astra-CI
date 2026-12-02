@@ -91,12 +91,14 @@ deliver. They are what make the emitted C actually C.
       *Files:* `crates/astra-codegen-c/src/{ty,emit}.rs`,
       `tests/emit_c.rs`, `Docs/error-code-ledger.md`, `Docs/spec-v0.1.md`.
 
-      **Review findings (2026-12-02), each a follow-up and none a blocker:**
-      1. **No bounds check on fixed-array indexing.** The dynamic-array path panics
-         through `astra_array_index`; the fixed path emits `_0[i]` unchecked, so
-         `nums[9]` is undefined behaviour in the emitted C. Inconsistent with the
-         rest of the backend. Decide: bounds-check the fixed path too, or document
-         the difference in the spec.
+      **Review findings (2026-12-02):**
+      1. ~~No bounds check on fixed-array indexing.~~ **Fixed 2026-12-02.**
+         `index_c` and `lvalue` now hoist the index into a temp and panic through
+         `astra_panic("fixed array index out of bounds")` when it reaches `N`, so
+         the fixed path no longer diverges from the dynamic path's
+         `astra_array_index` panic. Covered by
+         `fixed_array_index_out_of_bounds_panics_like_a_dynamic_array`, which
+         builds and runs the emitted C and asserts the failure.
       2. **Large `N` has no cap.** `[i32; 1_000_000]` emits a one-million-element
          stack struct. Correct but pathological; a size cap with a stable code may
          be warranted.

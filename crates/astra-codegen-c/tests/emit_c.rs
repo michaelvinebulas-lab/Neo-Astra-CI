@@ -4479,8 +4479,12 @@ fn fixed_array_index_and_len_lower_directly() {
          }\n",
     );
     assert!(
-        out.contains("(v_nums)._0[2]"),
+        out.contains("(v_nums)._0[__fb"),
         "indexing should hit the inline member:\n{out}"
+    );
+    assert!(
+        out.contains("astra_panic(\"fixed array index out of bounds\")"),
+        "indexing should be bounds-checked like the dynamic-array path:\n{out}"
     );
     assert!(
         out.contains("(size_t)(4)"),
@@ -4661,4 +4665,31 @@ fn fixed_array_nests_and_returns_by_value() {
     };
     assert!(ok, "execution failed:\nstderr:\n{stderr}");
     assert_eq!(stdout.trim(), "16", "unexpected result:\n{stdout}");
+}
+
+#[test]
+fn fixed_array_index_out_of_bounds_panics_like_a_dynamic_array() {
+    // Review finding 1 of I.1: the dynamic-array path panics through
+    // `astra_array_index`, so the fixed path must panic too rather than leaving
+    // out-of-range access as undefined behaviour in the emitted C.
+    let src = "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let nums: [i32; 2] = [1, 2]\n\
+         \x20   println(nums[5])\n\
+         \x20   return 0\n\
+         }\n";
+    let c_source = compile_and_emit(src);
+    assert!(
+        c_source.contains("astra_panic(\"fixed array index out of bounds\")"),
+        "missing bounds check:\n{c_source}"
+    );
+    assert_clang_ok(&c_source);
+    let Some((ok, _stdout, stderr)) = hosted_build_and_run(&c_source) else {
+        return;
+    };
+    assert!(!ok, "an out-of-range read must fail, not return silently");
+    assert!(
+        stderr.contains("fixed array index out of bounds"),
+        "the panic should name the reason: {stderr}"
+    );
 }
