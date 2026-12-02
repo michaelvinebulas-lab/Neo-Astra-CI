@@ -34,7 +34,16 @@ Evidence sources:
 - [ ] Fully qualify `std::string::String` in generated code so user types named
       `String` cannot shadow it.
 - [ ] Confirm every generated helper is covered by `cargo test` and a real
-      `rustc` build, not only substring checks.
+      `rustc` build, not only substring checks. **Measured 2026-12-02:** all
+      six `astra-codegen-rust` test files invoke a real toolchain and assert
+      `status.success()`, with no skip or availability guard in any of them —
+      `emit_rust` 5/9 and `hardening_rust` 10/19 through a `rustc` helper,
+      `conformance_rust` 1/1 through `rustc`, and `cargo_parity` 1/1,
+      `interactive` 1/1 and `stress` 2/2 through `cargo` (`stress` runs
+      `cargo build --release --offline` and executes the binary). That is 20
+      of 33 tests building for real; the other 13 assert on substrings only.
+      What remains is the per-helper half: showing that no generated helper is
+      *only* ever substring-tested.
 
 ## Go backend (`crates/astra-codegen-go`)
 
