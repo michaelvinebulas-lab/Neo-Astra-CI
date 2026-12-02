@@ -414,6 +414,19 @@ fn module_stem(path: &str) -> String {
     }
 }
 
+/// Class name the Java backend declared for this module, read from its manifest.
+///
+/// `javac` requires a public class to live in a file of the same name, so the
+/// emitted `.java` file has to be named after the class rather than after the
+/// source path. `astra-codegen-java` reads the name the same way in its own
+/// javac round-trip test.
+fn java_class_name(manifest: &str) -> Option<&str> {
+    manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("  \"class\": \""))
+        .and_then(|line| line.strip_suffix("\","))
+}
+
 const BASE64_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -1561,12 +1574,24 @@ impl FrontendCompiler {
                                         };
                                         match astra_codegen_java::generate(&java_module) {
                                             Ok(generated) => {
+                                                // `javac` rejects a public class
+                                                // whose name differs from its
+                                                // file, and the backend names
+                                                // the class after the module
+                                                // rather than after the source
+                                                // path, so the emitted file has
+                                                // to follow the manifest.
+                                                let class = java_class_name(&generated.manifest)
+                                                    .map(str::to_owned)
+                                                    .unwrap_or_else(|| {
+                                                        module_stem(&request.source.path)
+                                                    });
                                                 response = response
                                                     .with_ir(ir)
                                                     .with_artifact(json!({
                                                         "type": "java-source",
-                                                        "name": format!("{}.java", module_stem(&request.source.path)),
-                                                        "filename": format!("{}.java", module_stem(&request.source.path)),
+                                                        "name": format!("{class}.java"),
+                                                        "filename": format!("{class}.java"),
                                                         "content": generated.source,
                                                     }))
                                                     .with_artifact(json!({

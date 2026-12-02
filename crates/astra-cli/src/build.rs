@@ -72,7 +72,9 @@ enum GeneratedKind {
 
 struct GeneratedFile {
     filename: String,
-    content: String,
+    /// Bytes to write. Text backends hand over UTF-8; the machine-code backend
+    /// hands over a decoded object file, which is not text.
+    content: Vec<u8>,
     kind: GeneratedKind,
     is_entry: bool,
 }
@@ -219,9 +221,10 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             ))
         })?;
 
-    if !project.build.targets.contains_key(&target_name)
-        && !matches!(target_name.as_str(), "c" | "native" | "ts" | "rust")
-    {
+    // Targets the pipeline can drive are available without a declaration, the
+    // way `c` and `native` always have been. Anything else must be declared in
+    // the manifest, or it is a typo.
+    if !project.build.targets.contains_key(&target_name) && !backend_is_supported(&target_name) {
         return Err(fatal(diag(
             "NS9011",
             &format!("Target '{target_name}' is not declared in the manifest."),
@@ -235,27 +238,27 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         .get(&target_name)
         .cloned()
         .unwrap_or_default();
+    // A target's backend defaults to the target's own name, which is what every
+    // target means by itself. `build_step_for` then rejects any target with no
+    // native build path. Defaulting to `js` instead would build JavaScript for
+    // a target that asked for something else and report success.
     let backend = target_config
         .backend
         .clone()
-        .unwrap_or_else(|| match target_name.as_str() {
-            "c" | "native" | "ts" => target_name.clone(),
-            "rust" => "rust".to_owned(),
-            _ => "js".to_owned(),
-        });
+        .unwrap_or_else(|| target_name.clone());
 
-    if backend != "c" && backend != "native" && backend != "rust" {
-        if backend == "js" || backend == "ts" {
-            return run_js_ts_bridge(&project, &target_name, &backend, options);
-        }
+    if backend == "js" || backend == "ts" {
+        return run_js_ts_bridge(&project, &target_name, &backend, options);
+    }
+    let Some(build_step) = build_step_for(&backend) else {
         return Err(fatal(diag(
             "NS8001",
             &format!(
-                "Target '{target_name}' uses backend '{backend}'; native build currently supports 'c', 'native', 'rust', 'js', and 'ts' backends."
+                "Target '{target_name}' uses backend '{backend}'; astra build drives 'c', 'native', 'rust', 'go', 'java', 'wasm', 'lua', 'ruby', 'js', and 'ts' backends."
             ),
             Some(&display_path(&project.core_path)),
         )));
-    }
+    };
 
     let emit_value = options
         .emit
@@ -277,10 +280,12 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         }
     };
     let library_mode = emit_kind != "executable";
-    if library_mode && backend == "rust" {
+    if library_mode && backend != "c" && backend != "native" {
         return Err(fatal(diag(
             "NS8001",
-            "The Rust backend supports emit kind 'executable' only; library emission is not wired up yet.",
+            &format!(
+                "The '{backend}' backend supports emit kind 'executable' only; library emission is not wired up yet."
+            ),
             Some(&display_path(&project.core_path)),
         )));
     }
@@ -385,20 +390,42 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             else {
                 continue;
             };
-            let Some(content) = artifact.get("content").and_then(|value| value.as_str()) else {
-                continue;
-            };
+            // Artifacts carry either UTF-8 `content` or a `contentBase64`
+            // payload. The machine-code backend uses the latter because an
+            // object file is not text; anything that is neither is an artifact
+            // this build cannot write.
+            let content =
+                if let Some(text) = artifact.get("content").and_then(|value| value.as_str()) {
+                    text.as_bytes().to_vec()
+                } else if let Some(text) = artifact
+                    .get("contentBase64")
+                    .and_then(|value| value.as_str())
+                {
+                    match base64_decode(text) {
+                        Some(bytes) => bytes,
+                        None => continue,
+                    }
+                } else {
+                    continue;
+                };
             let kind = match artifact.get("type").and_then(|value| value.as_str()) {
-                Some("c-source") => GeneratedKind::Source,
+                // The C emitter's artifacts are distinguished by what they are
+                // for. Every other codegen names its artifacts
+                // `{backend}-source` and `{backend}-manifest`, so the suffix
+                // carries the mapping and adding a target needs no change here.
                 Some("c-host-shim") => GeneratedKind::Host,
                 Some("c-script") => GeneratedKind::Script,
-                Some("rust-source") => GeneratedKind::Source,
-                Some("rust-manifest") => GeneratedKind::Manifest,
+                Some(kind) if kind.ends_with("-source") => GeneratedKind::Source,
+                Some(kind) if kind.ends_with("-manifest") => GeneratedKind::Manifest,
+                // The machine-code backend emits a finished object rather than
+                // source, but it is still the artifact the build reports as its
+                // output, so it is classified with the sources.
+                Some("machine-code") => GeneratedKind::Source,
                 _ => continue,
             };
             files.push(GeneratedFile {
                 filename: filename.to_owned(),
-                content: content.to_owned(),
+                content,
                 kind,
                 is_entry: kind == GeneratedKind::Source,
             });
@@ -432,14 +459,14 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         for module in &response.modules {
             files.push(GeneratedFile {
                 filename: module.c_filename.clone(),
-                content: module.c_source.clone(),
+                content: module.c_source.clone().into_bytes(),
                 kind: GeneratedKind::Source,
                 is_entry: module.key == entry_key,
             });
             if !module.h_source.is_empty() {
                 files.push(GeneratedFile {
                     filename: module.h_filename.clone(),
-                    content: module.h_source.clone(),
+                    content: module.h_source.clone().into_bytes(),
                     kind: GeneratedKind::Header,
                     is_entry: false,
                 });
@@ -447,7 +474,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             for (filename, content) in &module.script_sources {
                 files.push(GeneratedFile {
                     filename: filename.clone(),
-                    content: content.clone(),
+                    content: content.clone().into_bytes(),
                     kind: GeneratedKind::Script,
                     is_entry: false,
                 });
@@ -456,7 +483,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         if !response.host_shim.is_empty() {
             files.push(GeneratedFile {
                 filename: "astra_host.c".to_owned(),
-                content: response.host_shim,
+                content: response.host_shim.into_bytes(),
                 kind: GeneratedKind::Host,
                 is_entry: false,
             });
@@ -489,21 +516,12 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
     let mut c_sources = Vec::new();
     let mut scripts = Vec::new();
     let mut header_paths = Vec::new();
-    let mut main_c_path: Option<PathBuf> = None;
+    // The artifact the build reports as its output. For the C backends this is
+    // `main.c`; for the others it is the file their own toolchain consumes.
+    let mut entry_artifact: Option<PathBuf> = None;
     let mut host_c_path: Option<PathBuf> = None;
     for file in &files {
-        // Cargo only treats `src/main.rs` as the binary root, and the artifact
-        // name is derived from the source path rather than the package name, so
-        // the Rust source is placed explicitly instead of by its file name.
-        let relative = if backend == "rust" {
-            match file.kind {
-                GeneratedKind::Source => PathBuf::from("src").join("main.rs"),
-                GeneratedKind::Manifest => PathBuf::from("Cargo.toml"),
-                _ => PathBuf::from(&file.filename),
-            }
-        } else {
-            PathBuf::from(&file.filename)
-        };
+        let relative = placement_for(&backend, file.kind, &file.filename);
         let path = out_dir.join(relative);
         if let Some(parent) = path.parent()
             && let Err(error) = fs::create_dir_all(parent)
@@ -525,7 +543,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             GeneratedKind::Source => {
                 c_sources.push(path.clone());
                 if file.is_entry {
-                    main_c_path = Some(path);
+                    entry_artifact = Some(path);
                 }
             }
             GeneratedKind::Host => host_c_path = Some(path),
@@ -549,76 +567,93 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             !options.no_download,
         )
         .map_err(fatal)?
-    } else if backend == "native" {
-        let Some(main_c) = main_c_path.as_ref() else {
-            return Err(fatal(diag(
-                "NS8002",
-                "Compiler did not produce the expected C artifacts for native compilation.",
-                Some(&display_path(&out_dir.to_string_lossy())),
-            )));
-        };
-        let Some(host_c) = host_c_path.as_ref() else {
-            return Err(fatal(diag(
-                "NS8002",
-                "Compiler did not produce the expected host shim for native compilation.",
-                Some(&display_path(&out_dir.to_string_lossy())),
-            )));
-        };
-        let _ = main_c;
-        let exe_name = if cfg!(windows) { "main.exe" } else { "main" };
-        let exe_path = out_dir.join(exe_name);
-        let build_data = serde_json::to_value(&project.build).unwrap_or_default();
-        let toolchain_policy = astra_toolchain::policy::parse_toolchain_policy(Some(&build_data))
-            .map_err(|(code, message)| {
-            fatal(diag(
-                &code,
-                &message,
-                Some(&display_path(&project.core_path)),
-            ))
-        })?;
-        let astra_cc = env::var("ASTRA_CC").ok();
-        let toolchain_root =
-            std::path::absolute(&project.root).unwrap_or_else(|_| project.root.clone());
-        let compiler = resolve_host_compiler(
-            &toolchain_root,
-            &toolchain_policy,
-            astra_cc.as_deref(),
-            !options.no_download,
-        )
-        .map_err(|error| fatal(diag(&error.code, &error.message, None)))?;
-        let mut args = vec![
-            "-std=c17".to_owned(),
-            "-Wall".to_owned(),
-            "-Wno-unused-variable".to_owned(),
-        ];
-        args.extend(cflags(&target_config));
-        args.push("-o".to_owned());
-        args.push(exe_path.to_string_lossy().to_string());
-        for source in &c_sources {
-            args.push(source.to_string_lossy().to_string());
-        }
-        args.push(host_c.to_string_lossy().to_string());
-        for script in &scripts {
-            args.push(script.to_string_lossy().to_string());
-        }
-        if scripts
-            .iter()
-            .any(|path| path.to_string_lossy().to_lowercase().ends_with(".cpp"))
-        {
-            args.push("-lstdc++".to_owned());
-        }
-        run_compiler(&compiler, &args, &project.root).map_err(|error| {
-            fatal(diag(
-                "NS9015",
-                &format!("Native compilation failed with {}:\n{error}", compiler.bin),
-                Some(&display_path(&out_dir.to_string_lossy())),
-            ))
-        })?;
-        exe_path
-    } else if backend == "rust" {
-        build_rust_executable(&project, &out_dir, !options.no_download).map_err(fatal)?
     } else {
-        main_c_path.unwrap_or_else(|| out_dir.clone())
+        match build_step {
+            BuildStep::HostC => {
+                let Some(host_c) = host_c_path.as_ref() else {
+                    return Err(fatal(diag(
+                        "NS8002",
+                        "Compiler did not produce the expected host shim for native compilation.",
+                        Some(&display_path(&out_dir.to_string_lossy())),
+                    )));
+                };
+                if entry_artifact.is_none() {
+                    return Err(fatal(diag(
+                        "NS8002",
+                        "Compiler did not produce the expected C artifacts for native compilation.",
+                        Some(&display_path(&out_dir.to_string_lossy())),
+                    )));
+                }
+                let exe_name = if cfg!(windows) { "main.exe" } else { "main" };
+                let exe_path = out_dir.join(exe_name);
+                let build_data = serde_json::to_value(&project.build).unwrap_or_default();
+                let toolchain_policy = astra_toolchain::policy::parse_toolchain_policy(Some(
+                    &build_data,
+                ))
+                .map_err(|(code, message)| {
+                    fatal(diag(
+                        &code,
+                        &message,
+                        Some(&display_path(&project.core_path)),
+                    ))
+                })?;
+                let astra_cc = env::var("ASTRA_CC").ok();
+                let toolchain_root =
+                    std::path::absolute(&project.root).unwrap_or_else(|_| project.root.clone());
+                let compiler = resolve_host_compiler(
+                    &toolchain_root,
+                    &toolchain_policy,
+                    astra_cc.as_deref(),
+                    !options.no_download,
+                )
+                .map_err(|error| fatal(diag(&error.code, &error.message, None)))?;
+                let mut args = vec![
+                    "-std=c17".to_owned(),
+                    "-Wall".to_owned(),
+                    "-Wno-unused-variable".to_owned(),
+                ];
+                args.extend(cflags(&target_config));
+                args.push("-o".to_owned());
+                args.push(exe_path.to_string_lossy().to_string());
+                for source in &c_sources {
+                    args.push(source.to_string_lossy().to_string());
+                }
+                args.push(host_c.to_string_lossy().to_string());
+                for script in &scripts {
+                    args.push(script.to_string_lossy().to_string());
+                }
+                if scripts
+                    .iter()
+                    .any(|path| path.to_string_lossy().to_lowercase().ends_with(".cpp"))
+                {
+                    args.push("-lstdc++".to_owned());
+                }
+                run_compiler(&compiler, &args, &project.root).map_err(|error| {
+                    fatal(diag(
+                        "NS9015",
+                        &format!("Native compilation failed with {}:\n{error}", compiler.bin),
+                        Some(&display_path(&out_dir.to_string_lossy())),
+                    ))
+                })?;
+                exe_path
+            }
+            BuildStep::Cargo => {
+                build_rust_executable(&project, &out_dir, !options.no_download).map_err(fatal)?
+            }
+            BuildStep::Go => {
+                build_go_executable(&project, &out_dir, entry_artifact.as_deref()).map_err(fatal)?
+            }
+            BuildStep::Java => {
+                build_java_classes(&project, &out_dir, &c_sources, entry_artifact.as_deref())
+                    .map_err(fatal)?
+            }
+            BuildStep::Wat => {
+                build_wat_module(&project, &out_dir, entry_artifact.as_deref()).map_err(fatal)?
+            }
+            // The generated file is the artifact: `c` stops at translation
+            // units, and the interpreted languages ship their source as-is.
+            BuildStep::Emit => entry_artifact.unwrap_or_else(|| out_dir.clone()),
+        }
     };
 
     Ok(BuildReport {
@@ -1120,15 +1155,136 @@ fn diag(code: &str, message: &str, path: Option<&str>) -> ReportedDiagnostic {
     crate::reported_json(code, "error", message, None, path, None, None)
 }
 
-/// Target name the compiler API expects for a backend. The typed frontend only
-/// accepts `c` for the C and native paths; `rust` carries its own artifact set
-/// and must be requested explicitly, otherwise a Rust build would silently
-/// produce C.
+/// Decodes standard base64 with padding.
+///
+/// Returns `None` for malformed input, which callers treat as an artifact they
+/// cannot write rather than as bytes they can only guess at.
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        // Whitespace is common in wrapped output; padding carries no bits.
+        if byte.is_ascii_whitespace() || byte == b'=' {
+            continue;
+        }
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64_decode;
+
+    #[test]
+    fn decodes_standard_base64() {
+        assert_eq!(base64_decode(""), Some(Vec::new()));
+        assert_eq!(base64_decode("TQ=="), Some(b"M".to_vec()));
+        assert_eq!(base64_decode("TWE="), Some(b"Ma".to_vec()));
+        assert_eq!(base64_decode("TWFu"), Some(b"Man".to_vec()));
+        assert_eq!(
+            base64_decode("SGVsbG8sIFdvcmxkIQ=="),
+            Some(b"Hello, World!".to_vec())
+        );
+    }
+
+    #[test]
+    fn tolerates_whitespace_and_rejects_garbage() {
+        assert_eq!(base64_decode("TWFu\n"), Some(b"Man".to_vec()));
+        assert_eq!(base64_decode("!!!!"), None);
+    }
+}
+
+/// Target name the compiler API expects for a backend.
+///
+/// The typed frontend only accepts `c` for the C and native paths; every other
+/// backend carries its own artifact set under its own name and must be
+/// requested explicitly, otherwise a build would silently produce C.
 fn compile_target_for(backend: &str) -> String {
+    match backend {
+        "c" | "native" => "c".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// What `astra build` runs over a backend's generated artifacts once they are
+/// in the output directory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildStep {
+    /// The generated file is the output; no toolchain runs. Covers `--target c`
+    /// and the languages that are shipped as source rather than compiled.
+    Emit,
+    /// Link the translation units with the host C compiler.
+    HostC,
+    /// Build the emitted crate with cargo.
+    Cargo,
+    /// Build the emitted module with the Go toolchain.
+    Go,
+    /// Compile the emitted sources with javac.
+    Java,
+    /// Assemble the emitted text format with wat2wasm.
+    Wat,
+}
+
+/// The build step a backend's `astra build` drives.
+///
+/// A backend absent from this list has no native build path and must be
+/// rejected rather than defaulted into a step: falling through to another
+/// backend's step builds the wrong language and reports success.
+fn build_step_for(backend: &str) -> Option<BuildStep> {
+    match backend {
+        "c" | "lua" | "ruby" | "mc" | "mc-x86_64" | "mc-aarch64" | "native-mc" => {
+            Some(BuildStep::Emit)
+        }
+        "native" => Some(BuildStep::HostC),
+        "rust" => Some(BuildStep::Cargo),
+        "go" => Some(BuildStep::Go),
+        "java" => Some(BuildStep::Java),
+        "wasm" | "wasm-web" | "wasm-wasi" | "wasm32-web" | "wasm32-wasi" => Some(BuildStep::Wat),
+        // `js` and `ts` are routed to the bridge before this is consulted.
+        _ => None,
+    }
+}
+
+/// Whether `astra build` has any path for this backend: a native build step,
+/// or the JS/TS bridge.
+///
+/// Used to decide whether a target needs declaring in the manifest before the
+/// backend itself has been resolved.
+fn backend_is_supported(backend: &str) -> bool {
+    matches!(backend, "js" | "ts") || build_step_for(backend).is_some()
+}
+
+/// Where a generated file lands relative to the output directory.
+///
+/// Cargo only treats `src/main.rs` as the binary root, and the Rust artifact
+/// name is derived from the source path rather than the package name, so the
+/// Rust source is placed explicitly instead of by its file name. Every other
+/// backend accepts its artifacts under the names codegen already gave them.
+fn placement_for(backend: &str, kind: GeneratedKind, filename: &str) -> PathBuf {
     if backend == "rust" {
-        "rust".to_owned()
+        match kind {
+            GeneratedKind::Source => PathBuf::from("src").join("main.rs"),
+            GeneratedKind::Manifest => PathBuf::from("Cargo.toml"),
+            _ => PathBuf::from(filename),
+        }
     } else {
-        "c".to_owned()
+        PathBuf::from(filename)
     }
 }
 
@@ -1364,6 +1520,256 @@ fn build_rust_executable(
         ));
     }
     Ok(binary)
+}
+
+/// Resolves a toolchain binary from an `ASTRA_*` override or `PATH`.
+///
+/// These toolchains have no download rung, so — like Rust — the offline path is
+/// the normal path and a missing binary reports NS8006 naming the override that
+/// would supply it.
+fn resolve_toolchain_binary(
+    override_key: &str,
+    binary: &str,
+    install_hint: &str,
+    origin: &str,
+) -> Result<String, ReportedDiagnostic> {
+    let missing = || {
+        diag(
+            "NS8006",
+            &format!("no usable {binary} found; {install_hint}"),
+            Some(origin),
+        )
+    };
+    if let Ok(value) = env::var(override_key)
+        && !value.trim().is_empty()
+    {
+        return Ok(value.trim().to_owned());
+    }
+    // A shim such as npm's `wat2wasm.cmd` is a valid resolution, but it is not
+    // directly executable, so `toolchain_command` routes it through `cmd.exe`.
+    let extensions: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            for extension in extensions {
+                let candidate = dir.join(format!("{binary}{extension}"));
+                if candidate.is_file() {
+                    return Ok(candidate.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    Err(missing())
+}
+
+/// Spawns a resolved toolchain binary.
+///
+/// `.cmd` and `.bat` shims are not executable on their own, so they go through
+/// `cmd.exe` the way a shell would.
+fn toolchain_command(binary: &str) -> Command {
+    let lower = binary.to_ascii_lowercase();
+    if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+        let mut command = Command::new("cmd");
+        command.arg("/c").arg(binary);
+        command
+    } else {
+        Command::new(binary)
+    }
+}
+
+/// Builds the generated Go module with the Go toolchain and returns the path to
+/// the binary it produced.
+fn build_go_executable(
+    project: &ProjectManifests,
+    out_dir: &Path,
+    entry: Option<&Path>,
+) -> Result<PathBuf, ReportedDiagnostic> {
+    let out_display = display_path(&out_dir.to_string_lossy());
+    if !out_dir.join("go.mod").exists() {
+        return Err(diag(
+            "NS8002",
+            "Compiler did not produce a go.mod for Go compilation.",
+            Some(&out_display),
+        ));
+    }
+    if entry.is_none_or(|path| !path.exists()) {
+        return Err(diag(
+            "NS8002",
+            "Compiler did not produce Go source for Go compilation.",
+            Some(&out_display),
+        ));
+    }
+    let go = resolve_toolchain_binary(
+        "ASTRA_GO",
+        "go",
+        "set ASTRA_GO or install Go from https://go.dev/dl/",
+        &display_path(&project.core_path),
+    )?;
+    let binary = out_dir.join(if cfg!(windows) { "main.exe" } else { "main" });
+    let output = toolchain_command(&go)
+        .args(["build", "-o"])
+        .arg(&binary)
+        .arg(".")
+        .current_dir(out_dir)
+        .output()
+        .map_err(|error| {
+            diag(
+                "NS8006",
+                &format!("Unable to run '{go}': {error}"),
+                Some(&out_display),
+            )
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(diag(
+            "NS9015",
+            &format!("Go compilation failed with {go}:\n{stderr}{stdout}"),
+            Some(&out_display),
+        ));
+    }
+    if !binary.exists() {
+        return Err(diag(
+            "NS8002",
+            &format!(
+                "'{go}' reported success but '{}' was not produced.",
+                binary.display()
+            ),
+            Some(&out_display),
+        ));
+    }
+    Ok(binary)
+}
+
+/// Compiles the generated Java sources with `javac` and returns the class file
+/// produced for the entry source.
+fn build_java_classes(
+    project: &ProjectManifests,
+    out_dir: &Path,
+    sources: &[PathBuf],
+    entry: Option<&Path>,
+) -> Result<PathBuf, ReportedDiagnostic> {
+    let out_display = display_path(&out_dir.to_string_lossy());
+    let Some(entry) = entry.filter(|path| path.exists()) else {
+        return Err(diag(
+            "NS8002",
+            "Compiler did not produce Java source for Java compilation.",
+            Some(&out_display),
+        ));
+    };
+    let javac = resolve_toolchain_binary(
+        "ASTRA_JAVAC",
+        "javac",
+        "set ASTRA_JAVAC or install a JDK",
+        &display_path(&project.core_path),
+    )?;
+    // Compile only the sources this build wrote. Globbing the output directory
+    // would also hand javac files left behind by an earlier build, which it
+    // rejects as duplicate classes once the emitted class name changes.
+    if sources.is_empty() {
+        return Err(diag(
+            "NS8002",
+            "Compiler did not produce Java source for Java compilation.",
+            Some(&out_display),
+        ));
+    }
+    let mut args = Vec::new();
+    for source in sources {
+        args.push(source.to_string_lossy().to_string());
+    }
+    let output = toolchain_command(&javac)
+        .args(&args)
+        .current_dir(out_dir)
+        .output()
+        .map_err(|error| {
+            diag(
+                "NS8006",
+                &format!("Unable to run '{javac}': {error}"),
+                Some(&out_display),
+            )
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(diag(
+            "NS9015",
+            &format!("Java compilation failed with {javac}:\n{stderr}"),
+            Some(&out_display),
+        ));
+    }
+    // `javac` writes each class beside its source, so the entry's class file is
+    // the artifact the build reports.
+    let class = entry.with_extension("class");
+    if !class.exists() {
+        return Err(diag(
+            "NS8002",
+            &format!(
+                "'{javac}' reported success but '{}' was not produced.",
+                class.display()
+            ),
+            Some(&out_display),
+        ));
+    }
+    Ok(class)
+}
+
+/// Assembles the emitted text format into a WebAssembly module with
+/// `wat2wasm` and returns the module it produced.
+fn build_wat_module(
+    project: &ProjectManifests,
+    out_dir: &Path,
+    entry: Option<&Path>,
+) -> Result<PathBuf, ReportedDiagnostic> {
+    let out_display = display_path(&out_dir.to_string_lossy());
+    let Some(entry) = entry.filter(|path| path.exists()) else {
+        return Err(diag(
+            "NS8002",
+            "Compiler did not produce WebAssembly text for wasm compilation.",
+            Some(&out_display),
+        ));
+    };
+    let wat2wasm = resolve_toolchain_binary(
+        "ASTRA_WAT2WASM",
+        "wat2wasm",
+        "set ASTRA_WAT2WASM or install wabt (https://github.com/WebAssembly/wabt)",
+        &display_path(&project.core_path),
+    )?;
+    let module = entry.with_extension("wasm");
+    let output = toolchain_command(&wat2wasm)
+        .arg(entry)
+        .arg("-o")
+        .arg(&module)
+        .current_dir(out_dir)
+        .output()
+        .map_err(|error| {
+            diag(
+                "NS8006",
+                &format!("Unable to run '{wat2wasm}': {error}"),
+                Some(&out_display),
+            )
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(diag(
+            "NS9015",
+            &format!("WebAssembly assembly failed with {wat2wasm}:\n{stderr}{stdout}"),
+            Some(&out_display),
+        ));
+    }
+    if !module.exists() {
+        return Err(diag(
+            "NS8002",
+            &format!(
+                "'{wat2wasm}' reported success but '{}' was not produced.",
+                module.display()
+            ),
+            Some(&out_display),
+        ));
+    }
+    Ok(module)
 }
 
 fn find_node_executable() -> Option<PathBuf> {
