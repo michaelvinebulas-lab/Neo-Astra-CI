@@ -19,6 +19,11 @@ Rust rows of `Backend-Capability-Matrix.md`.
 When you close an item, change `[ ]` to `[x]`, drop the tag, and name the
 commit. An item is done when the commit is named, not when the box is checked.
 
+Items are numbered `workstream.item` — **IV.6** means workstream IV, item 6.
+Workstream IV is split across two sections (reachability near the top,
+ecosystem further down) and its numbering runs continuously across both, so
+IV.9 follows III.2.
+
 ---
 
 ## File ownership
@@ -64,7 +69,7 @@ that `astra build` will not invoke it. Closing this before any language work
 means every later item can be proven by building a real program instead of by
 substring assertions.
 
-- [x] **Wire `astra build --target rust`.** **Done** (`33ebed7`). Previously
+- [x] **IV.1 — Wire `astra build --target rust`.** **Done** (`33ebed7`). Previously
       `build.rs:243` rejected every backend other than `c`, `native`, `js`, `ts`
       with `NS8001`, and there was no `rustc`, `cargo`, or `codegen_rust`
       reference anywhere in `build.rs`.
@@ -83,7 +88,7 @@ substring assertions.
       `.c` files (the guard against silently compiling C).
       *Files:* `crates/astra-cli/src/build.rs` **(shared)**.
 
-- [x] **Stop `backend_for_target` from lying, and wire the backends it
+- [x] **IV.2 — Stop `backend_for_target` from lying, and wire the backends it
       claimed.** **Done** (`6b70f86`). The claim here was narrower than the
       real bug: the failure-report label was cosmetic, but `build.rs` defaulted
       any target outside a four-item allow-list to the JavaScript backend, so a
@@ -99,7 +104,7 @@ substring assertions.
       *Files:* `crates/astra-cli/src/build.rs` **(shared)**,
       `crates/astra-compiler-api/src/lib.rs`.
 
-- [ ] **The Node CLI still defaults an unknown backend to `js`.**
+- [ ] **IV.3 — The Node CLI still defaults an unknown backend to `js`.**
       **[verified]** `orchestrator/packages/cli/src/index.ts:2497` resolves
       `targetConfig.backend ?? (c|native|ts ? targetName : "js")` — the same
       silent fallback `build.rs` had — so the TypeScript CLI can still build
@@ -110,101 +115,108 @@ substring assertions.
       agreement before anyone takes it.**
       *Files:* `orchestrator/packages/cli/src/index.ts`.
 
-- [ ] **Confirm `astra doctor --target rust` still passes.** **[verified]**
+- [ ] **IV.4 — Confirm `astra doctor --target rust` still passes.** **[verified]**
       `main.rs:1319` allows `c | native | `rust``. Rust already works; Go does
       not (`go` is absent from that match). Do not break this while opening the
       build gate.
       *Files:* `crates/astra-cli/src/main.rs` **(shared)**.
 
-- [ ] **Toolchain resolution exists — keep it honest.** **[verified]**
+- [ ] **IV.5 — Toolchain resolution exists — keep it honest.** **[verified]**
       `crates/astra-toolchain/src/rust.rs` implements the ladder
       `pin:rustup` → `path:rustc`, validates the binary prints `rustc `, and
       has `doctor_rust` tests with a `TestProbe`. This is the model the Go
       owner should copy. Note for the C owner: there is **no** equivalent for
       Go yet, so P0 item 1's "toolchain resolution" applies to Go, not Rust.
 
-- [ ] **`cargo_parity` and real `rustc` coverage — resolve the contradiction.**
-      **[conflict]** `LanguageSurfaces-1.4-GapTasks.md` says "confirm every
-      generated helper is covered by `cargo test` and a real `rustc` build, not
-      only substring checks". `Backend-Capability-Matrix.md` §4.3 says Rust
-      already has "real `rustc` and `cargo build --release` tests". One is
-      stale. Read `tests/cargo_parity.rs` and decide which, then delete the
-      losing claim from both reports.
+- [x] **IV.6 — `cargo_parity` and real `rustc` coverage — resolve the
+      contradiction.** **Done** (`5506ee1`). The premise was wrong: **neither
+      report was stale, so nothing was deleted.** All six `astra-codegen-rust`
+      test files invoke a real toolchain and assert `status.success()`, with no
+      skip or availability guard in any of them, and `stress.rs` runs
+      `cargo build --release --offline` and executes the binary — so the
+      matrix claim holds. What was missing was the measurement: 20 of 33 tests
+      build for real (`emit_rust` 5/9, `hardening_rust` 10/19,
+      `conformance_rust` 1/1, `cargo_parity` 1/1, `interactive` 1/1,
+      `stress` 2/2); the other 13 assert on substrings only. Recorded on the
+      GapTasks item, which stays open for the per-helper half.
+      `Backend-Capability-Matrix.md` was left untouched: its claim is correct
+      and the C owner is actively editing that file.
+      *Files:* `Docs/Report/LanguageSurfaces-1.4-GapTasks.md`.
 
-- [ ] **Cross-module imports.** **[reported]** matrix §4.3 item 1.
+- [ ] **IV.7 — Cross-module imports.** **[reported]** matrix §4.3 item 1.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **`@export_as` and generic instantiation exports.** **[reported]**
+- [ ] **IV.8 — `@export_as` and generic instantiation exports.** **[reported]**
       matrix §4.3 item 12.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
 ## Workstream I — core features
 
-- [ ] **Multi-error effects.** **[reported]** matrix §4.3 item 5: only one
+- [ ] **I.1 — Multi-error effects.** **[reported]** matrix §4.3 item 5: only one
       error type per effect is supported. C handles this; Rust does not.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Function types and function-pointer calls.** **[reported]** §4.3 item 6.
+- [ ] **I.2 — Function types and function-pointer calls.** **[reported]** §4.3 item 6.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **`defer`.** **[reported]** §4.3 item 7. C has `defer` with scoped
+- [ ] **I.3 — `defer`.** **[reported]** §4.3 item 7. C has `defer` with scoped
       cleanup; Rust has none. Decide whether Rust should get it (a `Drop`
       guard) or be documented as intentionally without it.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **`spawn` and `Task`/`Channel`.** **[reported]** §4.3 items 3 and 8.
+- [ ] **I.4 — `spawn` and `Task`/`Channel`.** **[reported]** §4.3 items 3 and 8.
       This is the largest single item. Also the source of the conformance gaps
       `channels`, `channel_messages`, `defer_order` (§4.3 item 11).
       *Files:* `crates/astra-codegen-rust/src/{emit,runtime}.rs`.
 
-- [ ] **`fail` (the 0.2 construct).** **[reported]** §4.3 item 9.
+- [ ] **I.5 — `fail` (the 0.2 construct).** **[reported]** §4.3 item 9.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Integer policies beyond `wrapping`.** **[reported]** §4.3 item 10:
+- [ ] **I.6 — Integer policies beyond `wrapping`.** **[reported]** §4.3 item 10:
       only `wrapping` is implemented; `checked` and `arbitrary` are not.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Thread the full FFI ABI.** **[reported]** `GapTasks`: currently rejects
+- [ ] **I.7 — Thread the full FFI ABI.** **[reported]** `GapTasks`: currently rejects
       every non-FFI-safe type and effect; `str`, `bytes`, slices, maps, tuples,
       and error effects need a documented C ABI with safe wrappers.
       *Files:* `crates/astra-codegen-rust/src/{emit,runtime}.rs`.
 
-- [ ] **Hygienic temporaries against `__astra_`-prefixed user names.**
+- [ ] **I.8 — Hygienic temporaries against `__astra_`-prefixed user names.**
       **[reported]** `GapTasks`.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Builtin redefinition precedence** (`print`, `println`, `assert`,
+- [ ] **I.9 — Builtin redefinition precedence** (`print`, `println`, `assert`,
       `dbg`). **[reported]** `GapTasks`.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Trait bounds for generic bodies**, or reject before codegen with a
+- [ ] **I.10 — Trait bounds for generic bodies**, or reject before codegen with a
       stable code. **[reported]** `GapTasks`.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **`Sem::Range` lowering** to `std::ops::Range`/`RangeInclusive`, or
+- [ ] **I.11 — `Sem::Range` lowering** to `std::ops::Range`/`RangeInclusive`, or
       reject in every inferred position. **[reported]** `GapTasks`.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **`Sem::Never` bindings** — omit the annotation or reject. **[reported]**
+- [ ] **I.12 — `Sem::Never` bindings** — omit the annotation or reject. **[reported]**
       `GapTasks`.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Fully qualify `std::string::String`** so a user type named `String`
+- [ ] **I.13 — Fully qualify `std::string::String`** so a user type named `String`
       cannot shadow it. **[reported]** `GapTasks`.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
 ## Workstream II — libs and compatibility
 
-- [ ] **Honour declared `io` foreign-module return and error types** instead of
+- [ ] **II.1 — Honour declared `io` foreign-module return and error types** instead of
       validating them against fixed host helpers. **[reported]** `GapTasks`.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Inventory which Astra builtins map to which Rust `std` APIs.** **[question]**
+- [ ] **II.2 — Inventory which Astra builtins map to which Rust `std` APIs.** **[question]**
       the matrix says output is dependency-free, but there is no list of the
       mapping. Produce it; gaps fall out of it.
       *Files:* `crates/astra-codegen-rust/src/runtime.rs`.
 
-- [ ] **`Ptr<T>` / `Region` / manual memory.** **[reported]** §4.3 item 4,
+- [ ] **II.3 — `Ptr<T>` / `Region` / manual memory.** **[reported]** §4.3 item 4,
       rejected by design (`NS8001`) because Rust owns allocations. **Do not
       implement.** Record it as an intentional design decision so it stops
       being counted as a gap. This is the one item where "done" means "document
@@ -212,30 +224,30 @@ substring assertions.
 
 ## Workstream III — script and interop
 
-- [ ] **Inline `@script:*` of any language.** **[reported]** §4.3 item 2:
+- [ ] **III.1 — Inline `@script:*` of any language.** **[reported]** §4.3 item 2:
       none supported. `@script:rust` is item 13, marked deferred.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **Cross-module imports.** **[reported]** duplicated from IV because it
+- [ ] **III.2 — Cross-module imports.** **[reported]** duplicated from IV.7 because it
       is both a language feature and a packaging feature. Close it once, under
       whichever workstream turns out to own it, and delete the other entry.
 
 ## Workstream IV — ecosystem (continued)
 
-- [ ] **Cargo adapter and generated `Cargo.toml`.** **[reported]** §4.3 says
+- [ ] **IV.9 — Cargo adapter and generated `Cargo.toml`.** **[reported]** §4.3 says
       this already exists. **[question]** confirm it, and confirm whether the
       generated manifest is written by `astra build` or only by tests.
       *Files:* `crates/astra-codegen-rust/src/lib.rs`, `crates/astra-cli/src/build.rs`
       **(shared)**.
 
-- [ ] **Translate or link foreign Rust packages into an `astra build`
+- [ ] **IV.10 — Translate or link foreign Rust packages into an `astra build`
       executable.** **Deferred by agreement.** The long-term goal: pull a crate
       from crates.io into an Astra build output. Do not start until IV.1
       (`astra build --target rust`) is closed — there is no point resolving a
       crate dependency when the build path cannot yet invoke `rustc`.
       *Files:* TBD, will need `crates/astra-cli/src/build.rs` **(shared)**.
 
-- [ ] **Register any new `NS8xxx` in `Docs/error-code-ledger.md` (shared).**
+- [ ] **IV.11 — Register any new `NS8xxx` in `Docs/error-code-ledger.md` (shared).**
 
 ---
 
@@ -246,14 +258,18 @@ substring assertions.
    **Done** (`6b70f86`). `go`, `lua`, `ruby`, `java`, `wasm` and `mc` now build
    through the same table as `rust`, so every target can be demonstrated with a
    real `astra build` rather than a substring check.
-3. IV.6 — resolve the `rustc`-test contradiction, so we know whether the test
-   story is real.
-4. II.2 / I.x — the language gaps, each provable with a real `astra build`.
+3. ~~IV.6 — resolve the `rustc`-test contradiction~~ **Done** (`5506ee1`).
+   Neither report was stale: all six Rust test files invoke a real toolchain,
+   and 20 of 33 tests build for real.
+4. IV.3 — make the Node CLI match what `build.rs` now does, so it stops
+   silently building JavaScript for a target that asked for something else.
+5. I.1–I.13 and II.2 — the language gaps, each provable with a real
+   `astra build`.
 
-Do not start IV.7 (foreign crate linking) or any `Task`/`Channel` work before
+Do not start IV.10 (foreign crate linking) or I.4 (`Task`/`Channel`) before
 step 1 lands — it has landed.
 
-**Next concrete candidate:** IV.6, because it decides whether the Rust test
-story is real, and that claim underwrites every later item in this file. After
-that the workstream I language gaps become worth doing: each can now be
-demonstrated end to end rather than asserted, on any of the nine targets.
+**Next concrete candidate:** IV.3, because it is the same silent-fallback bug
+IV.2 just fixed, living in the other CLI. After that the workstream I language
+gaps become worth doing: each can now be demonstrated end to end rather than
+asserted, on any of the nine targets.
