@@ -76,7 +76,17 @@ fn emit(source: &str) -> GeneratedGo {
 
 /// Emits from a checked module so annotations drive type-directed lowering.
 fn try_emit_checked(source: &str, edition: Edition) -> Result<GeneratedGo, BackendError> {
-    let checked = check_source(source, CheckOptions::new(Mode::Core).with_edition(edition))
+    try_emit_checked_mode(source, edition, Mode::Core)
+}
+
+/// `try_emit_checked` with an explicit mode, for sources that declare a
+/// `foreign module io` (which requires system mode).
+fn try_emit_checked_mode(
+    source: &str,
+    edition: Edition,
+    mode: Mode,
+) -> Result<GeneratedGo, BackendError> {
+    let checked = check_source(source, CheckOptions::new(mode).with_edition(edition))
         .unwrap_or_else(|diagnostics| panic!("check failed for {source:?}: {diagnostics:?}"));
     let name = if checked.module.name.is_empty() {
         "app.test".to_owned()
@@ -274,6 +284,87 @@ fn mutation_builtins_and_foreign_modules_emit_go_calls() {
     assert!(source.contains("astraPrintln(C.add(1, 2))"));
 }
 
+/// `io.read_int` carries a `ParseIntError` effect, so its host helper returns
+/// `(int32, error)` and every use must propagate.
+#[test]
+fn io_read_int_propagates_its_value_error_pair() {
+    let source =
+        "foreign module io { fn read_line() -> str fn read_int() -> i32 ! ParseIntError }\n\
+                  pub fn main() -> i32 ! ParseIntError {\n\
+                      let n = io.read_int()!\n\
+                      println(n)\n\
+                      return n\n\
+                  }";
+    let generated = try_emit_checked_mode(source, Edition::V0_1, Mode::System)
+        .expect("checked emission should succeed");
+    assert!(
+        generated.source.contains("func Main() (int32, error)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains(":= astraReadInt()"),
+        "expected the host helper's pair to be destructured: {}",
+        generated.source
+    );
+}
+
+/// The same program compiled and run with the real Go toolchain, reading one
+/// line from stdin. Proves the propagation is executable, not just structural.
+#[test]
+fn propagated_io_read_int_builds_and_runs_when_toolchain_is_available() {
+    if Command::new("go").arg("version").output().is_err() {
+        return;
+    }
+    let source =
+        "foreign module io { fn read_line() -> str fn read_int() -> i32 ! ParseIntError }\n\
+                  pub fn main() -> i32 ! ParseIntError {\n\
+                      let n = io.read_int()!\n\
+                      println(n)\n\
+                      return n\n\
+                  }";
+    let generated = try_emit_checked_mode(source, Edition::V0_1, Mode::System)
+        .expect("checked emission should succeed");
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("go.mod"), &generated.manifest).expect("write go.mod");
+    std::fs::write(dir.path().join("main.go"), &generated.source).expect("write main.go");
+    let binary = dir.path().join("astra-main");
+    let build = Command::new("go")
+        .arg("build")
+        .arg("-o")
+        .arg(&binary)
+        .arg(".")
+        .current_dir(dir.path())
+        .output()
+        .expect("run go build");
+    assert!(
+        build.status.success(),
+        "go build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&binary)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn();
+    let mut child = run.expect("spawn");
+    {
+        use std::io::Write as _;
+        let stdin = child.stdin.as_mut().expect("stdin");
+        stdin.write_all(b"42\n").expect("write stdin");
+    }
+    let output = child.wait_with_output().expect("wait");
+    assert_eq!(
+        output.status.code(),
+        Some(42),
+        "exit code must echo the input"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("42"),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
 #[test]
 fn io_foreign_module_maps_to_embedded_host_helpers() {
     let generated = emit(
@@ -431,8 +522,62 @@ fn maps_presence_get_index_and_contains_are_lowered_consistently() {
     );
 }
 
+/// Fallible functions have the Go signature `(T, error)`, and a multi-value
+/// call is not a Go expression, so `expr!` / `expr?` must hoist the destructure
+/// into statements. The checker rejects an unpropagated effect, so this test
+/// emits from a hand-built module to reach the backend directly.
 #[test]
-fn every_error_effect_call_is_rejected_with_ns8021() {
+fn propagated_error_effect_calls_lower_to_value_error_pairs() {
+    let source = "struct Boom { reason: str }\nfn risky() -> i32 ! Boom {\n    return 7\n}\nfn outer() -> i32 ! Boom {\n    let v = risky()!\n    println(v)\n    return v\n}\npub fn main() -> i32 ! Boom {\n    let w = outer()!\n    println(w)\n    return w\n}";
+    let generated =
+        try_emit_checked(source, Edition::V0_1).expect("checked emission should succeed");
+    // `risky` and `outer` both return a `(value, error)` pair.
+    assert!(
+        generated.source.contains("func Risky() (int32, error)"),
+        "{}",
+        generated.source
+    );
+    assert!(
+        generated.source.contains("func Outer() (int32, error)"),
+        "{}",
+        generated.source
+    );
+    // Each propagation destructures the pair and returns early on error, and
+    // the propagated expression evaluates to the value temporary.
+    assert!(
+        generated.source.contains(", ") && generated.source.contains("!= nil {"),
+        "expected a nil-check on the destructured error: {}",
+        generated.source
+    );
+    assert!(
+        generated
+            .source
+            .lines()
+            .any(|line| line.trim_start().starts_with("return ") && line.contains(", nil")),
+        "expected `return <value>, nil` on the success path: {}",
+        generated.source
+    );
+    // No propagate operator survives to the output.
+    assert!(
+        !generated.source.contains('!') || !generated.source.contains("()!"),
+        "{}",
+        generated.source
+    );
+}
+
+/// A propagate whose operand is not an error-effect call cannot produce a
+/// `(T, error)` pair, so it is rejected rather than emitting an invalid Go
+/// assignment.
+#[test]
+fn propagating_a_non_effectful_value_is_rejected() {
+    expect_rejected(
+        "fn f() -> i32 ! ParseIntError { let x = 1!; return 0 }",
+        "NS8021",
+    );
+}
+
+#[test]
+fn unpropagated_error_effect_calls_are_rejected_with_ns8021() {
     // User function with an error effect.
     expect_rejected(
         "fn divide(a: i32, b: i32) -> i32 ! ParseIntError { return a / b }\n\

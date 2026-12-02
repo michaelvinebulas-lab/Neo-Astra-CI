@@ -991,6 +991,18 @@ struct Emitter<'a> {
     rejects: Vec<BackendError>,
     main_return: Option<String>,
     in_error_fn: bool,
+    /// Go type of the value part of the enclosing fallible function's return,
+    /// i.e. the `T` in `(T, error)`. `None` for a unit-returning fallible
+    /// function, whose Go signature is just `error`.
+    error_fn_ok: Option<String>,
+    /// Statements that must precede the expression currently being rendered.
+    /// `Propagate` lowers to a multi-value destructure plus an early return,
+    /// neither of which fits inside a Go expression, so it is hoisted here and
+    /// flushed by `block()` before the statement that needs it.
+    pending: String,
+    /// True while rendering the operand of a `Propagate`, the only position
+    /// where a fallible call's `(T, error)` pair may be destructured.
+    in_propagate: bool,
     temporaries: usize,
 }
 
@@ -1047,6 +1059,9 @@ impl<'a> Emitter<'a> {
             rejects: Vec::new(),
             main_return: None,
             in_error_fn: false,
+            error_fn_ok: None,
+            pending: String::new(),
+            in_propagate: false,
             temporaries: 0,
         }
     }
@@ -1627,10 +1642,7 @@ impl<'a> Emitter<'a> {
                 let end = self.expression(end);
                 format!("astraRange({start}, {end}, {inclusive})")
             }
-            ExprKind::Propagate(_) => self.reject(
-                "NS8021",
-                "the propagate operator is not supported by the Go backend first slice",
-            ),
+            ExprKind::Propagate(inner) => self.propagate_expr(inner),
             ExprKind::Array(elements) => {
                 let go_type = self
                     .annotation_type(expression)
@@ -1794,20 +1806,93 @@ impl<'a> Emitter<'a> {
         format!("{go_type}{{{}}}", parts.join(", "))
     }
 
+    /// Lowers `expr!` / `expr?` for a fallible call.
+    ///
+    /// A fallible Astra function has the Go signature `(T, error)`, and Go
+    /// multi-value returns cannot appear inside a larger expression. So the
+    /// call is hoisted into statements that destructure the pair and return
+    /// early on a non-nil error, and the expression evaluates to the value
+    /// temporary. The hoisted statements land in `self.pending`, which `block()`
+    /// flushes ahead of the statement that needed them.
+    fn propagate_expr(&mut self, inner: &Expr) -> String {
+        // Only a call that really returns `(T, error)` can be destructured;
+        // propagating anything else would emit an invalid Go assignment.
+        if !self.is_fallible_call(inner) {
+            return self.reject(
+                "NS8021",
+                "the propagate operator requires a call to an error-effect function",
+            );
+        }
+        let value = self.fresh();
+        let error = self.fresh();
+        // Render the call itself first: any nested `Propagate` appends its own
+        // hoisted statements before these, which preserves evaluation order.
+        let previous = self.in_propagate;
+        self.in_propagate = true;
+        let call = self.expression(inner);
+        self.in_propagate = previous;
+        let value_type = self.error_fn_ok.clone().unwrap_or_default();
+        // Early-return shape: `(T, error)` functions return the zero value
+        // alongside the error; unit-returning ones return the error alone.
+        let early = match &self.error_fn_ok {
+            Some(ok) if !ok.is_empty() => {
+                format!("return {}, {}", zero_value(ok), error)
+            }
+            _ => format!("return {error}"),
+        };
+        self.pending.push_str(&format!(
+            "{value}, {error} := {call}\n    if {error} != nil {{\n        {early}\n    }}\n",
+        ));
+        // The value is only readable after the nil check. A function whose
+        // value type is unknown still works, because Go infers the declaration.
+        let _ = value_type;
+        value
+    }
+
+    /// Whether an expression is a call whose Go signature returns `(T, error)`,
+    /// i.e. it may be propagated. Covers user functions, foreign-module
+    /// functions, and the host `io` module.
+    fn is_fallible_call(&self, expression: &Expr) -> bool {
+        let callee = match &expression.kind {
+            ExprKind::Call { callee, .. } => callee.as_ref(),
+            _ => return false,
+        };
+        let callee = match &callee.kind {
+            ExprKind::TypeArguments { target, .. } => target.as_ref(),
+            _ => callee,
+        };
+        match &callee.kind {
+            ExprKind::Identifier(name) => self.fallible_functions.contains(name),
+            ExprKind::Member { target, member } => {
+                if let ExprKind::Identifier(module) = &target.kind {
+                    self.fallible_foreign
+                        .contains(&(module.clone(), member.clone()))
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn call(&mut self, callee: &Expr, arguments: &[Expr], whole: &Expr) -> String {
         let callee = match &callee.kind {
             ExprKind::TypeArguments { target, .. } => target.as_ref(),
             _ => callee,
         };
         if let ExprKind::Identifier(name) = &callee.kind {
-            // A call to an effectful function returns `(T, error)` in Go. No
-            // `(v, err)` lowering exists yet, so reject at every call site
-            // instead of emitting a multi-value expression where Go needs one.
-            if self.fallible_functions.contains(name) {
+            // A call to an effectful function returns `(T, error)` in Go, and
+            // a multi-value call is not a Go expression. The checker requires
+            // every such call to propagate (`expr!`) or handle its error, so
+            // the pair is only destructured inside `Propagate`; anywhere else
+            // (a hand-built module, say) is rejected rather than emitting a
+            // broken single-value use.
+            if self.fallible_functions.contains(name) && !self.in_propagate {
                 return self.reject(
                     "NS8021",
                     format!(
-                        "call to error-effect function '{name}' requires (value, error) handling, which the Go backend does not implement yet"
+                        "call to error-effect function '{name}' must be propagated with '!' or '?' \
+                         so its (value, error) pair can be destructured"
                     ),
                 );
             }
@@ -1899,13 +1984,28 @@ impl<'a> Emitter<'a> {
         if let ExprKind::Member { target, member } = &callee.kind {
             if let Some(module) = self.is_foreign_module(target) {
                 let args: Vec<String> = arguments.iter().map(|e| self.expression(e)).collect();
+                // Same rule as plain fallible calls: the pair is only
+                // destructured inside `Propagate`, so an error-effect host
+                // helper cannot be used as a plain value.
+                if self
+                    .fallible_foreign
+                    .contains(&(module.to_owned(), member.clone()))
+                    && !self.in_propagate
+                {
+                    return self.reject(
+                        "NS8021",
+                        format!(
+                            "call to error-effect function {module}.{member} must be propagated \
+                             with '!' or '?' so its (value, error) pair can be destructured"
+                        ),
+                    );
+                }
                 if module == "io" {
                     return match member.as_str() {
                         "read_line" => "astraReadLine()".to_owned(),
-                        "read_int" => self.reject(
-                            "NS8021",
-                            "io.read_int is error-effectful and requires (value, error) handling",
-                        ),
+                        // The host helper returns `(int32, error)`; the
+                        // propagate operator destructures it.
+                        "read_int" => "astraReadInt()".to_owned(),
                         _ => self.reject(
                             "NS8021",
                             format!("io.{member} is not supported by the Go backend first slice"),
@@ -1913,6 +2013,17 @@ impl<'a> Emitter<'a> {
                     };
                 }
                 let key = (module.to_owned(), member.clone());
+                // Same rule as plain fallible calls: the pair is only
+                // destructured inside `Propagate`.
+                if self.fallible_foreign.contains(&key) && !self.in_propagate {
+                    return self.reject(
+                        "NS8021",
+                        format!(
+                            "call to error-effect foreign function {module}.{member} must be \
+                             propagated with '!' or '?' so its (value, error) pair can be destructured"
+                        ),
+                    );
+                }
                 if !self.foreign_functions.contains(&key) {
                     return self.reject(
                         "NS8021",
@@ -2121,13 +2232,6 @@ impl<'a> Emitter<'a> {
 
     /// Some Astra method calls must become Go statements to preserve mutation.
     fn statement_expr(&mut self, expression: &Expr, indent: usize) -> Option<String> {
-        if let ExprKind::Propagate(_) = &expression.kind {
-            self.reject(
-                "NS8021",
-                "the propagate operator is not supported by the Go backend first slice",
-            );
-            return Some(String::new());
-        }
         if let ExprKind::Call { callee, arguments } = &expression.kind {
             if let ExprKind::Member { target, member } = &callee.kind {
                 if let ExprKind::Identifier(name) = &target.kind {
@@ -2332,8 +2436,14 @@ impl<'a> Emitter<'a> {
         let mut out = String::from("{\n");
         let last = block.statements.len().saturating_sub(1);
         for (index, statement) in block.statements.iter().enumerate() {
-            out.push_str(&self.statement(statement, indent + 1, index == last));
+            // `Propagate` renders as statements plus a value; flush the
+            // statements ahead of the statement that needed the value.
+            self.pending.clear();
+            let rendered = self.statement(statement, indent + 1, index == last);
+            out.push_str(&self.pending);
+            out.push_str(&rendered);
         }
+        self.pending.clear();
         out.push_str(&pad(indent));
         out.push('}');
         out
@@ -2549,9 +2659,24 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let return_type = self.function_return(&function.return_type, &function.error_set);
                 let previous = self.in_error_fn;
+                let previous_ok = self.error_fn_ok.clone();
                 self.in_error_fn = !function.error_set.is_empty();
+                // The value half of `(T, error)`, or `None` when the function
+                // returns only `error` (an Astra unit return).
+                self.error_fn_ok = if function.error_set.is_empty() {
+                    None
+                } else {
+                    Some(
+                        function
+                            .return_type
+                            .as_ref()
+                            .map(|ty| self.go_type(ty))
+                            .unwrap_or_else(|| "struct{}".to_owned()),
+                    )
+                };
                 let body = self.block(&function.body, 0);
                 self.in_error_fn = previous;
+                self.error_fn_ok = previous_ok;
                 format!(
                     "{header}func {name}{generics}({}) {return_type} {body}\n",
                     parameters.join(", ")
