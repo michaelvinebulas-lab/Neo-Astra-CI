@@ -583,11 +583,13 @@ impl TyCtxt {
             Type::Range(_) => "NS_Unit".into(),
             Type::Unit => "NS_Unit".into(),
             Type::Never => {
-                // Reachable from `panic`/`abort` and from a never-returning
-                // call. C has no bottom type, so a stored `Never` is rejected.
+                // Reachable from a `panic`/`abort`, a never-returning call, and
+                // — the easy one to hit — an un-annotated `Ok`/`Err`, whose
+                // counterpart slot is `Never`. C has no bottom type, so a stored
+                // `Never` is rejected.
                 self.rejects.push(Reject {
                     code: "NS8099",
-                    message: "`Never` appears as a stored type, which has no C representation; it comes from a `panic`, an `abort`, or a call that never returns"
+                    message: "`Never` appears as a stored type, which has no C representation; it comes from a `panic`, an `abort`, a call that never returns, or an `Ok`/`Err` with no declared `Result` type"
                         .into(),
                 });
                 "void".into()
@@ -633,8 +635,9 @@ impl TyCtxt {
                 if *n == 0 {
                     self.rejects.push(Reject {
                         code: "NS8051",
-                        message: "a fixed-size array of length zero is not supported by the C backend"
-                            .into(),
+                        message:
+                            "a fixed-size array of length zero is not supported by the C backend"
+                                .into(),
                     });
                     return "NS_Array".into();
                 }
@@ -645,7 +648,10 @@ impl TyCtxt {
                 // behave the way the language contract requires.
                 let value = self.c_type(inner);
                 let name = format!("NS_{}", self.ident(ty));
-                self.ensure(&name, format!("typedef struct {{ {value} _0[{n}]; }} {name};"));
+                self.ensure(
+                    &name,
+                    format!("typedef struct {{ {value} _0[{n}]; }} {name};"),
+                );
                 name
             }
             Type::Map(_, _) => "NS_Map".into(),
@@ -722,13 +728,17 @@ impl TyCtxt {
                 "void*".into()
             }
             Type::Unknown => {
-                // An unconstrained literal payload: a bare `None`, or the element
-                // type of an empty array literal. It is *not* lowered to `NS_Unit`,
-                // because a later `Some(3)` would then store an `i32` in a unit
-                // payload. The fix is on the user side, so say so.
+                // An unconstrained literal payload: a bare `None`, or a `None`
+                // used inside an array literal, a map literal, or a generic
+                // argument. (An empty `[]` is *not* one — it seeds to `Never`,
+                // and `Array(_)` maps to `NS_Array` without visiting the
+                // element.)
+                // It is not lowered to `NS_Unit`, because a later `Some(3)`
+                // would then store an `i32` in a unit payload. The fix is on the
+                // user side, so say so.
                 self.rejects.push(Reject {
                     code: "NS8052",
-                    message: "an unconstrained literal payload needs a type on this target: annotate the binding, the parameter, or the return type (a bare `None`, or `[]`, has no payload type the C backend can fix)"
+                    message: "an unconstrained literal payload needs a type on this target: annotate the binding, the parameter, or the return type (a bare `None`, or a `None` inside an array literal, a map literal, or a generic argument)"
                         .into(),
                 });
                 "void*".into()
@@ -1208,5 +1218,40 @@ impl Annotations {
     #[allow(dead_code)]
     pub fn at(&self, span: Span) -> Option<&Type> {
         self.by_span.get(&(span.start, span.end))
+    }
+}
+
+#[cfg(test)]
+mod never_and_unknown_codes {
+    //! The three `c_type` rejections were split out of `NS8099` so each has one
+    //! meaning. `NS8053` is only reachable as a compiler bug -- a frontend error
+    //! means `check_resolved` returns `Err` before codegen runs -- so a program
+    //! cannot pin it. This unit test over `c_type` is the only honest guard, and
+    //! it also pins `NS8099` and `NS8052`, so a swap between the arms cannot pass.
+
+    use super::*;
+
+    #[test]
+    fn each_arm_reports_its_own_code() {
+        let mut tcx = TyCtxt::new(TypeEnv::default());
+        let _ = tcx.c_type(&Type::Error);
+        let _ = tcx.c_type(&Type::Never);
+        let _ = tcx.c_type(&Type::Unknown);
+        let codes: Vec<&str> = tcx.rejects.iter().map(|r| r.code).collect();
+        assert_eq!(
+            codes,
+            vec!["NS8053", "NS8099", "NS8052"],
+            "the three arms must not share or swap codes"
+        );
+    }
+
+    #[test]
+    fn an_unconstrained_payload_is_not_lowered_to_unit() {
+        // Lowering `Unknown` to `NS_Unit` was considered and rejected: a later
+        // `Some(3)` would silently store an `i32` in a unit payload. Pin that.
+        let mut tcx = TyCtxt::new(TypeEnv::default());
+        let mapped = tcx.c_type(&Type::Unknown);
+        assert_eq!(mapped, "void*");
+        assert_eq!(tcx.rejects.len(), 1);
     }
 }

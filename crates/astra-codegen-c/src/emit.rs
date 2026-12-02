@@ -242,9 +242,9 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
         pending_pattern_locals: Vec::new(),
         pending_pattern_slots: Vec::new(),
         task_defs: String::new(),
-    show_protos: String::new(),
-    show_bodies: String::new(),
-    show_seen: BTreeSet::new(),
+        show_protos: String::new(),
+        show_bodies: String::new(),
+        show_seen: BTreeSet::new(),
         task_protos: Vec::new(),
     };
     e.emit_program();
@@ -394,9 +394,9 @@ pub fn emit_project(
             pending_pattern_locals: Vec::new(),
             pending_pattern_slots: Vec::new(),
             task_defs: String::new(),
-    show_protos: String::new(),
-    show_bodies: String::new(),
-    show_seen: BTreeSet::new(),
+            show_protos: String::new(),
+            show_bodies: String::new(),
+            show_seen: BTreeSet::new(),
             task_protos: Vec::new(),
         };
         e.emit_program_linked(&dep_headers);
@@ -2734,7 +2734,10 @@ impl<'a> Emitter<'a> {
             (Some(n), IterKind::Fixed) => format!("(size_t)({n})"),
             _ => format!("({iter_var}).len"),
         };
-        let _ = writeln!(self.out, "    for (size_t {idx} = 0; {idx} < {bound}; ++{idx}) {{");
+        let _ = writeln!(
+            self.out,
+            "    for (size_t {idx} = 0; {idx} < {bound}; ++{idx}) {{"
+        );
         match kind {
             IterKind::Fixed => {
                 let _ = writeln!(
@@ -3471,9 +3474,9 @@ impl<'a> Emitter<'a> {
             pending_pattern_locals: Vec::new(),
             pending_pattern_slots: Vec::new(),
             task_defs: String::new(),
-    show_protos: String::new(),
-    show_bodies: String::new(),
-    show_seen: BTreeSet::new(),
+            show_protos: String::new(),
+            show_bodies: String::new(),
+            show_seen: BTreeSet::new(),
             task_protos: Vec::new(),
         }
     }
@@ -3814,12 +3817,7 @@ impl<'a> Emitter<'a> {
     /// declared return type of a `return Ok(...)`, the declared type of a `let`,
     /// a parameter type — carries the real counterpart, so prefer it whenever it
     /// is the same constructor shape.
-    fn constructor_type(
-        &self,
-        e: &Expr,
-        matches: fn(&Type) -> bool,
-        fallback: Type,
-    ) -> Type {
+    fn constructor_type(&self, e: &Expr, matches: fn(&Type) -> bool, fallback: Type) -> Type {
         if let Some(expected) = &self.expected
             && matches(expected)
         {
@@ -3829,7 +3827,11 @@ impl<'a> Emitter<'a> {
     }
 
     fn some_c(&mut self, args: &[Expr], e: &Expr) -> String {
-        let ty = self.constructor_type(e, |t| matches!(t, Type::Option(_)), Type::Option(Box::new(Type::I32)));
+        let ty = self.constructor_type(
+            e,
+            |t| matches!(t, Type::Option(_)),
+            Type::Option(Box::new(Type::I32)),
+        );
         let inner = match &ty {
             Type::Option(t) => (**t).clone(),
             _ => Type::I32,
@@ -4522,8 +4524,9 @@ impl<'a> Emitter<'a> {
                 // could render the same thing.
                 "Ptr" | "Region" | "Channel" | "Task" => false,
                 // Runtime-header error payloads: one `str` field at `_0`.
-                "SliceError" | "ParseIntError" | "OverflowError" | "ChannelError"
-                | "TaskError" => true,
+                "SliceError" | "ParseIntError" | "OverflowError" | "ChannelError" | "TaskError" => {
+                    true
+                }
                 _ => match self.tcx.env.shape(name) {
                     Some(DeclShape::Struct(shape)) => {
                         shape.fields.iter().all(|(_, t)| self.supports_show(t))
@@ -4570,13 +4573,18 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(b, r#"        else if (c == 10) {{ fputs("\n", stdout); }}"#);
                 let _ = writeln!(b, r#"        else if (c == 13) {{ fputs("\r", stdout); }}"#);
                 let _ = writeln!(b, r#"        else if (c == 9) {{ fputs("\t", stdout); }}"#);
-                let _ = writeln!(b, "        else if (c >= 32 && c <= 126) {{ putchar((char)c); }}");
+                let _ = writeln!(
+                    b,
+                    "        else if (c >= 32 && c <= 126) {{ putchar((char)c); }}"
+                );
                 let _ = writeln!(b, r#"        else {{ printf("\\u{{%02x}}", c); }}"#);
                 let _ = writeln!(b, "    }}");
                 let _ = writeln!(b, r#"    fputs("\"", stdout);"#);
             }
             Type::Array(inner) | Type::Slice(inner) => {
-                let elem = self.show_fn(inner).unwrap_or_else(|| "astra_show_unit".into());
+                let elem = self
+                    .show_fn(inner)
+                    .unwrap_or_else(|| "astra_show_unit".into());
                 let elem_c = self.c_type(inner);
                 let size = format!("sizeof({elem_c})");
                 let _ = writeln!(b, r#"    fputs("[", stdout);"#);
@@ -4591,18 +4599,27 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(b, r#"    fputs("]", stdout);"#);
             }
             Type::FixedArray(inner, n) => {
-                let elem = self.show_fn(inner).unwrap_or_else(|| "astra_show_unit".into());
+                let elem = self
+                    .show_fn(inner)
+                    .unwrap_or_else(|| "astra_show_unit".into());
                 let _ = writeln!(b, r#"    fputs("[", stdout);"#);
                 let i = self.freshid("ai");
-                let _ = writeln!(b, "    for (size_t {i} = 0; {i} < (size_t)({n}); {i} += 1) {{");
+                let _ = writeln!(
+                    b,
+                    "    for (size_t {i} = 0; {i} < (size_t)({n}); {i} += 1) {{"
+                );
                 let _ = writeln!(b, r#"        if ({i} > 0) {{ fputs(", ", stdout); }}"#);
                 let _ = writeln!(b, "        {elem}(value._0[{i}]);");
                 let _ = writeln!(b, "    }}");
                 let _ = writeln!(b, r#"    fputs("]", stdout);"#);
             }
             Type::Map(key, value) => {
-                let key_show = self.show_fn(key).unwrap_or_else(|| "astra_show_unit".into());
-                let val_show = self.show_fn(value).unwrap_or_else(|| "astra_show_unit".into());
+                let key_show = self
+                    .show_fn(key)
+                    .unwrap_or_else(|| "astra_show_unit".into());
+                let val_show = self
+                    .show_fn(value)
+                    .unwrap_or_else(|| "astra_show_unit".into());
                 let key_c = self.c_type(key);
                 let val_c = self.c_type(value);
                 let _ = writeln!(b, r#"    fputs("{{", stdout);"#);
@@ -4610,10 +4627,7 @@ impl<'a> Emitter<'a> {
                 let k = self.freshid("mk");
                 let _ = writeln!(b, "    for (size_t {i} = 0; {i} < value.len; {i} += 1) {{");
                 let _ = writeln!(b, r#"        if ({i} > 0) {{ fputs(", ", stdout); }}"#);
-                let _ = writeln!(
-                    b,
-                    "        void* {k} = astra_map_key_at(&value, {i});"
-                );
+                let _ = writeln!(b, "        void* {k} = astra_map_key_at(&value, {i});");
                 let _ = writeln!(b, "        {key_show}(*({key_c}*){k});");
                 let _ = writeln!(b, r#"        fputs(": ", stdout);"#);
                 let _ = writeln!(
@@ -4626,7 +4640,9 @@ impl<'a> Emitter<'a> {
             Type::Tuple(elements) => {
                 let _ = writeln!(b, r#"    fputs("(", stdout);"#);
                 for (index, element) in elements.iter().enumerate() {
-                    let elem = self.show_fn(element).unwrap_or_else(|| "astra_show_unit".into());
+                    let elem = self
+                        .show_fn(element)
+                        .unwrap_or_else(|| "astra_show_unit".into());
                     if index > 0 {
                         let _ = writeln!(b, r#"    fputs(", ", stdout);"#);
                     }
@@ -4640,7 +4656,9 @@ impl<'a> Emitter<'a> {
                 }
             }
             Type::Option(inner) => {
-                let elem = self.show_fn(inner).unwrap_or_else(|| "astra_show_unit".into());
+                let elem = self
+                    .show_fn(inner)
+                    .unwrap_or_else(|| "astra_show_unit".into());
                 let _ = writeln!(b, "    if (value.some) {{");
                 let _ = writeln!(b, r#"        fputs("Some(", stdout);"#);
                 let _ = writeln!(b, "        {elem}(value.value);");
@@ -4651,7 +4669,9 @@ impl<'a> Emitter<'a> {
             }
             Type::Result(ok, error) => {
                 let ok_show = self.show_fn(ok).unwrap_or_else(|| "astra_show_unit".into());
-                let err_show = self.show_fn(error).unwrap_or_else(|| "astra_show_unit".into());
+                let err_show = self
+                    .show_fn(error)
+                    .unwrap_or_else(|| "astra_show_unit".into());
                 let _ = writeln!(b, "    if (value.ok) {{");
                 let _ = writeln!(b, r#"        fputs("Ok(", stdout);"#);
                 let _ = writeln!(b, "        {ok_show}(value.value);");
@@ -4697,10 +4717,7 @@ impl<'a> Emitter<'a> {
                                 if index > 0 {
                                     let _ = writeln!(b, r#"    fputs(", ", stdout);"#);
                                 }
-                                let _ = writeln!(
-                                    b,
-                                    r#"    fputs("{field_name}: ", stdout);"#
-                                );
+                                let _ = writeln!(b, r#"    fputs("{field_name}: ", stdout);"#);
                                 let _ = writeln!(b, "    {elem}(value.{});", field_c(field_name));
                             }
                             let _ = writeln!(b, r#"    fputs(" }}", stdout);"#);
@@ -4708,8 +4725,10 @@ impl<'a> Emitter<'a> {
                         DeclShape::Enum(enum_shape) => {
                             let _ = writeln!(b, "    switch (value.tag) {{");
                             for variant in &enum_shape.variants {
-                                let tag =
-                                    self.tcx.enum_tag(name, &variant.name).unwrap_or_else(|| "-1".into());
+                                let tag = self
+                                    .tcx
+                                    .enum_tag(name, &variant.name)
+                                    .unwrap_or_else(|| "-1".into());
                                 if variant.fields.is_empty() {
                                     let _ = writeln!(
                                         b,
@@ -4725,10 +4744,12 @@ impl<'a> Emitter<'a> {
                                         variant.name
                                     );
                                     for (index, field_ty) in variant.fields.iter().enumerate() {
-                                        let elem =
-                                            self.show_fn(field_ty).unwrap_or_else(|| "astra_show_unit".into());
+                                        let elem = self
+                                            .show_fn(field_ty)
+                                            .unwrap_or_else(|| "astra_show_unit".into());
                                         if index > 0 {
-                                            let _ = writeln!(b, r#"            fputs(", ", stdout);"#);
+                                            let _ =
+                                                writeln!(b, r#"            fputs(", ", stdout);"#);
                                         }
                                         // A one-field variant stores its payload
                                         // directly; a multi-field variant nests it
@@ -4743,10 +4764,8 @@ impl<'a> Emitter<'a> {
                                         };
                                         let _ = writeln!(b, "            {elem}({access});");
                                     }
-                                    let _ = writeln!(
-                                        b,
-                                        r#"            fputs(")", stdout); break; }}"#
-                                    );
+                                    let _ =
+                                        writeln!(b, r#"            fputs(")", stdout); break; }}"#);
                                 }
                             }
                             let _ = writeln!(b, "        default: break;");
@@ -6361,4 +6380,3 @@ fn is_shared_capture(ty: &Type) -> bool {
     )
     // Task handles are rejected at the frontend boundary (NS4019), so the emitter never treats a Task capture as shared state.
 }
-

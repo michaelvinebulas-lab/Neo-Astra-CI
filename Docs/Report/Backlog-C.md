@@ -181,17 +181,26 @@ deliver. They are what make the emitted C actually C.
       `Unknown` to `NS_Unit` was considered and rejected — a later `Some(3)`
       would then store an `i32` in a unit payload, silently. So the payload
       stays unrepresentable and the diagnostic names the fix.
-      - `NS8099` keeps its single meaning: `Never` as a stored type (from
-        `panic`/`abort` or a never-returning call), with a message that names
-        the source construct.
-      - `NS8052` (new): an unconstrained literal payload — a bare `None` or an
-        empty array's element type — needs an annotation.
+      - `NS8099` keeps its single meaning: `Never` as a stored type. Reachable
+        forms verified by probe: `panic`, `abort`, a never-returning call, and
+        an un-annotated `Ok`/`Err` whose counterpart slot is `Never`.
+      - `NS8052` (new): an unconstrained literal payload — a bare `None`, or a
+        `None` inside an array literal, a map literal, or a generic argument.
       - `NS8053` (new): an error-recovery type reached codegen, which is a
         compiler bug rather than a user gap, because a frontend error means the
-        program was already rejected.
-      Verified by two tests: a bare `None` reports `NS8052`, and an annotated
-      `Option<i32>` still prints `None`.
-      *Files:* `crates/astra-codegen-c/src/ty.rs`, `tests/emit_c.rs`,
+        program was already rejected. Only reachable as a compiler bug, so it is
+        pinned by a unit test over `c_type` rather than by a program.
+
+      **Corrected after the three-way review (2026-12-02):** the first version of
+      this entry made two claims the reviewers disproved, and both are now fixed
+      in code and here. (a) An *empty* `[]` is not an `NS8052` trigger — it seeds
+      to `Type::Never` and `c_type` maps `Array(_)` to `NS_Array` without
+      visiting the element, so it compiles. The real additional triggers are a
+      `None` inside `[...]`, a map literal, or a generic argument. (b) `NS8099`
+      *is* reachable from frontend-accepted source, via an un-annotated
+      `Ok`/`Err`; the message now names that, and the claim that "the others are
+      defended by the frontend" is withdrawn — only `Type::Error` is.
+      *Files:* `crates/astra-codegen-c/src/{ty,emit}.rs`, `tests/emit_c.rs`,
       `Docs/error-code-ledger.md`, `Docs/spec-v0.1.md`.
 
 - [ ] **`for`-loop iteration breadth.** **[verified]** `emit.rs:2647` accepts

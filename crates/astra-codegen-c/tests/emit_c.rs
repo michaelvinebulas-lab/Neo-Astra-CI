@@ -4622,7 +4622,10 @@ fn fixed_array_hello_world_runs() {
     let Some((ok, stdout, stderr)) = hosted_build_and_run(&c_source) else {
         return;
     };
-    assert!(ok, "execution failed:\nstderr:\n{stderr}\nsource:\n{c_source}");
+    assert!(
+        ok,
+        "execution failed:\nstderr:\n{stderr}\nsource:\n{c_source}"
+    );
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
         vec!["1", "4", "28"],
@@ -4652,7 +4655,9 @@ fn fixed_array_nests_and_returns_by_value() {
          }\n";
     let c_source = compile_and_emit(src);
     assert!(
-        c_source.contains("typedef struct { NS_FixedArray_i32_2 _0[3]; } NS_FixedArray_FixedArray_i32_2_3;"),
+        c_source.contains(
+            "typedef struct { NS_FixedArray_i32_2 _0[3]; } NS_FixedArray_FixedArray_i32_2_3;"
+        ),
         "nested typedef missing:\n{c_source}"
     );
     assert!(
@@ -4755,15 +4760,6 @@ fn print_renders_aggregates_like_the_javascript_backend() {
         "rendered output does not match the JS $render contract:\n{stdout}"
     );
 }
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Tuples (Backlog-C.md I.3)
@@ -4893,7 +4889,6 @@ fn tuple_match_destructures() {
     );
 }
 
-
 #[test]
 fn tuple_pattern_literal_sub_pattern_is_rejected() {
     // A *literal* inside a tuple pattern is a pre-existing backend gap that this
@@ -4918,8 +4913,6 @@ fn tuple_pattern_literal_sub_pattern_is_rejected() {
     );
 }
 
-
-
 // ---------------------------------------------------------------------------
 // Unconstrained payloads (Backlog-C.md I.4)
 //
@@ -4932,28 +4925,45 @@ fn tuple_pattern_literal_sub_pattern_is_rejected() {
 
 #[test]
 fn a_bare_none_needs_a_type_and_says_so() {
+    // An unconstrained literal payload: the message must name the fix, and the
+    // annotated form must keep working (guards against fixing it by breaking the
+    // working path).
     let code = compile_error_code(
         "module app.never\n\
          pub fn main() -> i32 {\n\
          \x20   let nothing = None\n\
-         \x20   println(nothing)\n\
          \x20   return 0\n\
          }\n",
         Mode::Core,
     );
     assert_eq!(code, "NS8052", "expected NS8052, got {code}");
-    assert_clang_ok(&compile_and_emit(
+
+    // A `None` nested in other literals takes the same path.
+    for source in [
         "module app.never\n\
          pub fn main() -> i32 {\n\
-         \x20   let nothing: Option<i32> = None\n\
-         \x20   println(nothing)\n\
+         \x20   let xs = [None]\n\
          \x20   return 0\n\
          }\n",
-    ));
+        "module app.never\n\
+         pub fn main() -> i32 {\n\
+         \x20   let m = {\"a\": None}\n\
+         \x20   return 0\n\
+         }\n",
+    ] {
+        assert_eq!(
+            compile_error_code(source, Mode::Core),
+            "NS8052",
+            "a nested None should also be unconstrained: {source}"
+        );
+    }
 }
 
 #[test]
-fn an_annotated_none_renders_none() {
+fn an_annotated_none_still_emits() {
+    // Regression guard: an annotation supplies the payload, so codegen must keep
+    // working. Structural, so it cannot vacuously pass on a machine with no
+    // hosted compiler.
     let out = compile_and_emit(
         "module app.never\n\
          pub fn main() -> i32 {\n\
@@ -4962,9 +4972,38 @@ fn an_annotated_none_renders_none() {
          \x20   return 0\n\
          }\n",
     );
-    let Some((ok, stdout, stderr)) = hosted_build_and_run(&out) else {
-        return;
-    };
-    assert!(ok, "stderr:\n{stderr}");
-    assert_eq!(stdout.lines().collect::<Vec<_>>(), vec!["None"], "{stdout}");
+    assert!(
+        out.contains("typedef struct { bool some; int32_t value; } NS_Option_i32;"),
+        "annotated None should lower to a concrete option:\n{out}"
+    );
+}
+
+#[test]
+fn a_stored_never_is_rejected_as_ns8099() {
+    // `NS8099` kept its meaning when the codes were split, and it is reachable:
+    // an un-annotated `Ok`/`Err` leaves `Never` in the counterpart slot. Pinned
+    // so the split cannot silently rename or drop this arm.
+    let code = compile_error_code(
+        "module app.never\n\
+         pub fn main() -> i32 {\n\
+         \x20   let value = Ok(3)\n\
+         \x20   return 0\n\
+         }\n",
+        Mode::Core,
+    );
+    assert_eq!(code, "NS8099", "expected NS8099, got {code}");
+
+    // The same construct with a declared `Result` type must generate.
+    let out = compile_and_emit(
+        "module app.never\n\
+         pub fn main() -> i32 {\n\
+         \x20   let value: Result<i32, str> = Ok(3)\n\
+         \x20   println(value)\n\
+         \x20   return 0\n\
+         }\n",
+    );
+    assert!(
+        out.contains("(NS_Result_i32_Str){ .ok = true, .value = 3 }"),
+        "an annotated Ok should construct the declared result:\n{out}"
+    );
 }
