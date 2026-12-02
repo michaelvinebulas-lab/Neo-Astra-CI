@@ -163,21 +163,28 @@ substring assertions.
       matrix §4.3 item 12.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
 
-- [ ] **IV.9 — `astra doctor` covers 3 targets; `astra build` has a path for
-      18.** **[verified]** Measured while closing IV.4. `main.rs:1319` gates
-      doctor on `c | native | rust`, and a run across all 16 declared targets
-      confirms only those three pass; the other 13 fail with `NS8001 "not
-      supported by astra doctor"`. Meanwhile `build_step_for` in `build.rs`
-      has a step for eighteen backends — Emit for `c`/`lua`/`ruby`/`mc*`,
-      HostC for `native`, Cargo for `rust`, Go for `go`, Java for `java`, Wat
-      for `wasm*`, plus the `js`/`ts` bridge. So `astra build --target go`
-      works while `astra doctor --target go` refuses: doctor can no longer
-      answer "is my toolchain ready" for anything but C and Rust.
-      Closing it needs a probe per target (the `doctor_rust` ladder is the
-      model) and a gate derived from the build table instead of a hard-coded
-      three-item match.
-      *Files:* `crates/astra-cli/src/main.rs` **(shared)**,
-      `crates/astra-toolchain/**` **(shared)**.
+- [x] **IV.9 — `astra doctor` covers 3 targets; `astra build` has a path for
+      18.** **Done** (`287d5b6`). The gate no longer restates a backend list:
+      it calls `build::doctor_probe_for`, which derives from `build_step_for`,
+      so the two cannot drift the way the old backend chain and the build
+      table once did. Per build step — `Cargo` keeps the existing rustc ladder;
+      `HostC`, and `Emit` for `c` (because `--emit staticlib|cdylib`
+      compiles), keep the existing C ladder; `Go`/`Java`/`Wat` and the
+      `js`/`ts` bridge get a new two-rung ladder of environment override then
+      `PATH`; `Emit` for `lua`/`ruby`/`mc` has nothing to resolve and reports
+      a pass.
+      The new ladder resolves through `find_on_path` and `toolchain_command` —
+      the same functions build uses — so doctor reports on the executable a
+      build would actually spawn. That mattered: `wat2wasm` here is an npm
+      `.cmd` shim, which a bare `Command::new` cannot launch, so a
+      `Probe`-based lookup would have called the wasm toolchain missing while
+      the build succeeded.
+      Verified across all 16 declared targets: 15 pass, `nova` refused because
+      it has no build step, and a bogus `ASTRA_GO` falls back to `PATH` the way
+      `doctor_rust` does. `cargo test --workspace` and `npm test` 249/249.
+      *Files:* `crates/astra-cli/src/{build,main}.rs` **(shared)**,
+      `crates/astra-cli/tests/cli_output.rs`. (`astra-toolchain` turned out
+      not to need changes.)
 
 ## Workstream I — core features
 
