@@ -326,9 +326,6 @@ struct Emitter<'a> {
     variables: HashMap<String, SemType>,
     /// Bindings initialized from a map literal (or annotated as a map).
     map_variables: BTreeSet<String>,
-    /// Bindings annotated as `str`: string iteration must go through
-    /// `Astra.chars`, never `ipairs` (which requires a table).
-    string_variables: BTreeSet<String>,
     /// Width expected by the enclosing `let` annotation, used when a call has
     /// no checked annotation of its own.
     expected_width: Option<(u32, bool)>,
@@ -381,7 +378,6 @@ impl<'a> Emitter<'a> {
             used_names: BTreeSet::new(),
             variables: HashMap::new(),
             map_variables: BTreeSet::new(),
-            string_variables: BTreeSet::new(),
             expected_width: None,
             wrap_returns: false,
         };
@@ -777,16 +773,6 @@ impl<'a> Emitter<'a> {
             ExprKind::TypeArguments { target, .. } => self.width_of(target),
             _ => self.expected_width,
         }
-    }
-
-    fn is_float_expr(&self, expression: &Expr) -> bool {
-        if matches!(expression.kind, ExprKind::Literal(Literal::Float(_))) {
-            return true;
-        }
-        matches!(
-            self.semantic_type_of(expression),
-            Some(SemType::F32 | SemType::F64)
-        )
     }
 
     fn is_map_expr(&self, expression: &Expr) -> bool {

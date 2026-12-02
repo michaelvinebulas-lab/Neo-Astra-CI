@@ -1323,56 +1323,6 @@ impl<'a> Emitter<'a> {
         None
     }
 
-    /// A pattern rendered as a Go `switch` label.
-    fn pattern_label(&mut self, pattern: &Pattern) -> String {
-        match &pattern.kind {
-            PatternKind::Wildcard => "default".to_owned(),
-            PatternKind::Identifier(name) => local(name),
-            PatternKind::Literal(literal) => self.literal(literal),
-            PatternKind::Tuple(patterns) => {
-                let parts: Vec<String> = patterns
-                    .iter()
-                    .map(|pattern| self.pattern_label(pattern))
-                    .collect();
-                format!("astraTuple{}({})", parts.len(), parts.join(", "))
-            }
-            PatternKind::Constructor { path, arguments: _ } => {
-                let name = path.segments.last().map(String::as_str).unwrap_or("");
-                format!("astraTag{}", exported(name))
-            }
-            PatternKind::Variant { path, variant, .. } => {
-                let name = path.segments.last().map(String::as_str).unwrap_or("");
-                format!("{}Tag{}", exported(name), exported(variant))
-            }
-        }
-    }
-
-    /// Binds names introduced by a variant/constructor pattern.
-    fn pattern_bindings(&mut self, patterns: &[Pattern], subject: &str, indent: usize) -> String {
-        let mut out = String::new();
-        for (index, pattern) in patterns.iter().enumerate() {
-            match &pattern.kind {
-                PatternKind::Identifier(name) => {
-                    let field = if patterns.len() == 1 {
-                        format!("{subject}.Value")
-                    } else {
-                        format!("{subject}.Value.F{index}")
-                    };
-                    out.push_str(&format!("{}{} := {}\n", pad(indent), local(name), field));
-                }
-                PatternKind::Tuple(nested) => {
-                    out.push_str(&self.pattern_bindings(
-                        nested,
-                        &format!("{subject}.F{index}"),
-                        indent,
-                    ));
-                }
-                _ => {}
-            }
-        }
-        out
-    }
-
     fn match_expr(&mut self, value: &Expr, arms: &[MatchArm], whole: &Expr) -> String {
         let return_type = self
             .annotation_type(whole)
@@ -1380,59 +1330,173 @@ impl<'a> Emitter<'a> {
         let fallback = zero_value(&return_type);
         let subject = self.fresh();
         let rendered_value = self.expression(value);
-        let tagged = arms.iter().any(|arm| {
-            matches!(
-                arm.pattern.kind,
-                PatternKind::Variant { .. } | PatternKind::Constructor { .. }
-            )
-        });
+        // The discriminant differs per scrutinee shape: enums carry a `Tag`
+        // int, `Option` a `Set` bool, and `Result` a nil-checked `Err`. A
+        // single tag switch only fits the first case, so emit an if/else chain
+        // whose condition is chosen from the scrutinee's semantic type.
+        let subject_ty = self.expr_sem_type(value);
         let mut lines = vec![
             format!("func() {return_type} {{"),
             format!("    {subject} := {rendered_value}"),
-            format!(
-                "    switch {}{} {{",
-                subject,
-                if tagged { ".Tag" } else { "" }
-            ),
         ];
-        let mut has_default = false;
+        let mut open = false;
+        let mut has_else = false;
         for arm in arms {
-            let label = self.pattern_label(&arm.pattern);
-            if label == "default" {
-                has_default = true;
-                lines.push("    default:".to_owned());
-            } else {
-                lines.push(format!("    case {label}:"));
-            }
-            let bindings = match &arm.pattern.kind {
-                PatternKind::Variant {
-                    arguments: Some(args),
-                    ..
+            let condition = self.match_condition(&arm.pattern, &subject, subject_ty.as_ref());
+            match condition {
+                Some(condition) => {
+                    // Go's semicolon insertion forbids a newline between the
+                    // closing `}` of one arm and the next `else`, so the brace
+                    // that closes the previous arm is folded into this line.
+                    lines.push(if open {
+                        format!("    }} else if {condition} {{")
+                    } else {
+                        format!("    if {condition} {{")
+                    });
                 }
-                | PatternKind::Constructor {
-                    arguments: args, ..
-                } => self.pattern_bindings(args, &subject, 2),
-                _ => String::new(),
-            };
+                // A wildcard, a bare binding, or a non-discriminating pattern
+                // is the catch-all arm; it must be last and it closes the
+                // chain rather than opening another branch.
+                None => {
+                    lines.push(if open {
+                        "    } else {".to_owned()
+                    } else {
+                        // A leading catch-all arm needs no `if`: open a bare
+                        // block so every arm still has a `return`.
+                        "    {".to_owned()
+                    });
+                    has_else = true;
+                }
+            }
+            let bindings = self.match_bindings(&arm.pattern, &subject, 2);
             if !bindings.is_empty() {
-                lines.push(bindings.trim_end_matches('\n').to_owned());
+                lines.push(bindings);
             }
             let body = match &arm.body {
                 MatchArmBody::Expr(expression) => {
                     let rendered = self.expression(expression);
-                    format!("        return {rendered}")
+                    // A `println(...)` arm produces no value: emit it as a
+                    // statement and return the zero value so the wrapper still
+                    // type-checks.
+                    if matches!(
+                        self.expr_sem_type(expression),
+                        Some(astra_core::types::Type::Unit)
+                    ) {
+                        format!("        {rendered}\n        return {fallback}")
+                    } else {
+                        format!("        return {rendered}")
+                    }
                 }
-                MatchArmBody::Block(block) => self.block_value(block, 2),
+                // A block arm ending in a unit-valued (or non-expression)
+                // statement runs for effect, then returns the zero value.
+                MatchArmBody::Block(block) => {
+                    if self.block_ends_in_unit(block) {
+                        let mut rendered = self.block_statements(block, 2);
+                        rendered.push_str(&format!("{}return {fallback}\n", pad(3)));
+                        rendered.trim_end_matches('\n').to_owned()
+                    } else {
+                        self.block_value(block, 2)
+                    }
+                }
             };
             lines.push(body);
+            if has_else {
+                // The catch-all arm is terminal: close it and stop.
+                lines.push("    }".to_owned());
+                break;
+            }
+            open = true;
         }
-        if !has_default {
-            lines.push("    default:".to_owned());
+        if !has_else {
+            // No arm matched: the wrapper must still return something. Fold the
+            // final `}` into this line for the same semicolon-insertion reason.
+            lines.push(format!("    }} else {{\n        return {fallback}\n    }}"));
         }
-        lines.push(format!("        return {fallback}"));
-        lines.push("    }".to_owned());
         lines.push("}()".to_owned());
         lines.join("\n")
+    }
+
+    /// The guard condition for one match arm, or `None` when the arm is the
+    /// catch-all. `subject` is the Go name holding the scrutinee value.
+    fn match_condition(
+        &self,
+        pattern: &Pattern,
+        subject: &str,
+        subject_ty: Option<&astra_core::types::Type>,
+    ) -> Option<String> {
+        use astra_core::types::Type as Sem;
+        match &pattern.kind {
+            // Wildcards and bare bindings do not discriminate.
+            PatternKind::Wildcard | PatternKind::Identifier(_) => None,
+            PatternKind::Literal(literal) => {
+                Some(format!("{subject} == {}", self.literal(literal)))
+            }
+            PatternKind::Tuple(_) => {
+                // Go has no structural comparison for slices/structs that are
+                // not comparable; reject rather than emit a broken condition.
+                None
+            }
+            PatternKind::Constructor { path, arguments: _ } => {
+                let name = path.segments.last().map(String::as_str).unwrap_or("");
+                let is_option = matches!(subject_ty, Some(Sem::Option(_)));
+                let is_result = matches!(subject_ty, Some(Sem::Result(_, _)));
+                match name {
+                    "Some" if is_option => Some(format!("{subject}.Set")),
+                    "None" if is_option => Some(format!("!{subject}.Set")),
+                    "Ok" if is_result => Some(format!("{subject}.Err == nil")),
+                    "Err" if is_result => Some(format!("{subject}.Err != nil")),
+                    _ => Some(format!("{subject}.Tag == astraTag{}", exported(name))),
+                }
+            }
+            PatternKind::Variant { path, variant, .. } => {
+                let owner = path.segments.last().map(String::as_str).unwrap_or("");
+                Some(format!("{subject}.Tag == {owner}Tag{}", exported(variant)))
+            }
+        }
+    }
+
+    /// Bindings introduced by a constructor arm, matched to the field that
+    /// actually holds the payload for the scrutinee's shape.
+    fn match_bindings(&self, pattern: &Pattern, subject: &str, indent: usize) -> String {
+        // `Variant` carries `Option<Vec<Pattern>>` (payload variants only),
+        // while `Constructor` carries `Vec<Pattern>` directly.
+        let arguments: &[Pattern] = match &pattern.kind {
+            PatternKind::Variant { arguments, .. } => match arguments {
+                Some(arguments) => arguments,
+                None => return String::new(),
+            },
+            PatternKind::Constructor { arguments, .. } => arguments,
+            _ => return String::new(),
+        };
+        // `Ok` payloads live in `.Value`, `Err` payloads in `.Err`; `Option`
+        // payloads live in `.Value`; enum payloads are wrapped in the single
+        // `Value interface{}` field.
+        let err_arm = matches!(&pattern.kind, PatternKind::Constructor { path, .. }
+            if path.segments.last().map(String::as_str) == Some("Err"));
+        let multi = arguments.len() > 1;
+        let field = |index: usize| -> String {
+            if err_arm {
+                "Err".to_owned()
+            } else if multi {
+                format!("Value.F{index}")
+            } else {
+                "Value".to_owned()
+            }
+        };
+        let mut out = String::new();
+        for (index, pattern) in arguments.iter().enumerate() {
+            if let PatternKind::Identifier(name) = &pattern.kind {
+                out.push_str(&format!(
+                    "{}{} := {}.{}\n",
+                    pad(indent + 1),
+                    local(name),
+                    subject,
+                    field(index)
+                ));
+            }
+        }
+        out.pop();
+        out
     }
 
     /// Renders an expression in value position. Go has no `if`/block
@@ -2169,12 +2233,28 @@ impl<'a> Emitter<'a> {
                         end,
                         inclusive,
                     } => {
+                        let start_ty = self
+                            .annotation_type(start)
+                            .or_else(|| self.annotation_type(end))
+                            .filter(|ty| ty != "interface{}")
+                            .unwrap_or_else(|| "int32".to_owned());
                         let start = self.expression(start);
                         let end = self.expression(end);
                         let op = if *inclusive { "<=" } else { "<" };
+                        // A bare integer literal is an untyped Go constant, so `i := 1`
+                        // would bind `int`; declare the element width from the
+                        // range's own endpoints so the loop variable carries
+                        // the integer width the checker inferred.
+                        let declared = start_ty;
+                        // `block()` emits its own braces, so open the loop
+                        // header without a trailing one. The counter has no
+                        // `i++` clause, so it is incremented explicitly at the
+                        // end of the body to preserve the half-open range.
+                        let mut rendered = self.block_statements(body, indent);
+                        rendered.push_str(&format!("{} {} ++\n", pad(indent + 1), binding_name));
                         format!(
-                            "{prefix}for {binding_name} := {start}; {binding_name} {op} {end}; {binding_name}++ {}\n",
-                            self.block(body, indent)
+                            "{prefix}var {binding_name} {declared} = {start}\n{prefix}for {binding_name} {op} {end} {{\n{}{prefix}}}\n",
+                            rendered
                         )
                     }
                     _ => {
@@ -2191,13 +2271,15 @@ impl<'a> Emitter<'a> {
                                 String::new()
                             }
                             // Go ranges a string by byte offset and rune value;
-                            // Astra iterates characters as strings.
+                            // Astra iterates characters as strings, so go
+                            // through the same rune-splitting helper that
+                            // `str.chars` uses instead of ranging the string.
                             Some(Sem::Str) => {
-                                self.reject(
-                                    "NS8021",
-                                    "str iteration is not supported by the Go backend first slice",
-                                );
-                                String::new()
+                                let iterable = self.expression(iterable);
+                                format!(
+                                    "{prefix}for _, {binding_name} := range astraStrChars({iterable}) {}\n",
+                                    self.block(body, indent)
+                                )
                             }
                             Some(
                                 Sem::Array(_) | Sem::Slice(_) | Sem::FixedArray(_, _) | Sem::Bytes,
@@ -2255,6 +2337,31 @@ impl<'a> Emitter<'a> {
         out.push_str(&pad(indent));
         out.push('}');
         out
+    }
+
+    /// /// Emits a block's statements without the trailing `return` or the wrapping
+    /// braces, for match arms that run for effect and return a zero value.
+    fn block_statements(&mut self, block: &Block, indent: usize) -> String {
+        let mut out = String::new();
+        for statement in &block.statements {
+            out.push_str(&self.statement(statement, indent + 1, false));
+        }
+        out
+    }
+
+    /// Whether a match arm block produces no value: an empty block, or one
+    /// whose trailing statement is not an expression, or is unit-valued.
+    fn block_ends_in_unit(&mut self, block: &Block) -> bool {
+        let Some(last) = block.statements.last() else {
+            return true;
+        };
+        match &last.kind {
+            StmtKind::Expr(expression) => matches!(
+                self.expr_sem_type(expression),
+                Some(astra_core::types::Type::Unit)
+            ),
+            _ => true,
+        }
     }
 
     /// Renders a match arm block as statements ending in a `return`.

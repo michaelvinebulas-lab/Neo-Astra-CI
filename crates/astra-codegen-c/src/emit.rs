@@ -152,10 +152,11 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
             "imports are not supported by the C backend first slice; it emits a single self-contained module",
         ));
     }
-    check_export_as_uniqueness(&module.ast.items)?;
-
     let mut scripts = Vec::new();
     collect_scripts(&module.ast.items, &mut scripts);
+    let module_stem = module_key_stem(&module.name);
+    check_export_as_uniqueness(&module.ast.items, &scripts, &module_stem)?;
+
     for s in &scripts {
         if s.language != "c" && s.language != "cpp" {
             return Err(BackendError::new(
@@ -493,50 +494,179 @@ fn collect_export_as_symbols(items: &[ast::Item], out: &mut Vec<String>) {
     }
 }
 
-/// Validates that no two `@export_as` instantiations claim the same C symbol
-/// within one module. The checker enforces this on checked projects; the
-/// backend repeats it so hand-built `CModule`s cannot emit duplicate symbols.
-fn check_export_as_uniqueness(items: &[ast::Item]) -> Result<(), BackendError> {
-    let mut symbols = Vec::new();
-    collect_export_as_symbols(items, &mut symbols);
-    let mut seen: HashSet<String> = HashSet::new();
-    for symbol in symbols {
+/// Collects the C symbol of every non-generic function declaration in an item
+/// tree. Generic declarations never emit under their bare name (each call site
+/// materializes a specialized copy), so they are skipped; everything else is a
+/// definition in this translation unit and therefore must not be claimed twice.
+fn collect_plain_fn_symbols(
+    items: &[ast::Item],
+    symbol: &mut dyn FnMut(&str) -> String,
+    out: &mut Vec<String>,
+) {
+    for item in items {
+        match &item.kind {
+            ast::ItemKind::Function(f) if f.type_parameters.is_empty() => {
+                out.push(symbol(&f.name));
+            }
+            ast::ItemKind::ScopedItems(s) => {
+                collect_plain_fn_symbols(&s.items, symbol, out);
+            }
+            ast::ItemKind::Export(exp) => {
+                if let ast::ExportForm::DefaultFunction(f) = &exp.form
+                    && f.type_parameters.is_empty()
+                {
+                    out.push(symbol(&f.name));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Collects the qualified C symbols every `@script` export defines. Matches
+/// [`Emitter::script_export_symbol`] exactly.
+fn collect_script_export_symbols(
+    scripts: &[ast::ScriptBlock],
+    module_stem: &str,
+    out: &mut Vec<String>,
+) {
+    for script in scripts {
+        for export in &script.exports {
+            out.push(format!(
+                "ns_{module_stem}_script_{}_{}",
+                sanitize(&script.name),
+                sanitize(&export.name)
+            ));
+        }
+    }
+}
+
+/// Claims each `(symbol, origin)` pair once; two claims on one symbol mean the
+/// artifact would contain duplicate C definitions (or a header guard/include
+/// collision), so the backend rejects instead of emitting broken C.
+fn claim_symbols<'i>(claims: impl Iterator<Item = (String, String)>) -> Result<(), BackendError> {
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for (symbol, origin) in claims {
         if symbol.is_empty() {
             return Err(BackendError::new(
                 "NS8031",
                 "@export_as symbol must not be empty",
             ));
         }
-        if !seen.insert(symbol.clone()) {
+        if let Some(owner) = seen.insert(symbol.clone(), origin.clone()) {
             return Err(BackendError::new(
                 "NS8031",
-                format!("export symbol '{symbol}' is declared more than once"),
+                format!("C symbol '{symbol}' is defined by both {owner} and {origin}"),
             ));
         }
     }
     Ok(())
 }
 
-/// Validates `@export_as` uniqueness across a whole project artifact.
+/// Validates symbol uniqueness for a standalone (single-module) build: every
+/// `@export_as` symbol, function symbol (`ns_<name>`), and script export
+/// symbol must be distinct. The checker enforces the `@export_as` half on
+/// checked projects; the backend repeats it (and adds the generated symbols)
+/// so hand-built `CModule`s cannot emit duplicate definitions.
+fn check_export_as_uniqueness(
+    items: &[ast::Item],
+    scripts: &[ast::ScriptBlock],
+    module_stem: &str,
+) -> Result<(), BackendError> {
+    let mut claims: Vec<(String, String)> = Vec::new();
+    let mut export_as = Vec::new();
+    collect_export_as_symbols(items, &mut export_as);
+    claims.extend(
+        export_as
+            .into_iter()
+            .map(|symbol| (symbol, "@export_as".to_owned())),
+    );
+    let mut functions = Vec::new();
+    collect_plain_fn_symbols(
+        items,
+        &mut |name| format!("ns_{}", sanitize(name)),
+        &mut functions,
+    );
+    claims.extend(
+        functions
+            .into_iter()
+            .map(|symbol| (symbol, "a function declaration".to_owned())),
+    );
+    let mut script_exports = Vec::new();
+    collect_script_export_symbols(scripts, module_stem, &mut script_exports);
+    claims.extend(
+        script_exports
+            .into_iter()
+            .map(|symbol| (symbol, "a @script export".to_owned())),
+    );
+    claim_symbols(claims.into_iter())
+}
+
+/// Validates `@export_as` uniqueness, generated-symbol uniqueness, and module
+/// stem uniqueness across a whole project artifact.
+///
+/// Two module keys that sanitize to the same stem (`"a b"` vs `"a_b"`) would
+/// overwrite each other's `.c`/`.h` files and share one header guard, so they
+/// are rejected here rather than silently merged.
 fn check_project_export_as_uniqueness(entries: &[crate::ProjectEntry]) -> Result<(), BackendError> {
-    let mut seen: HashMap<String, String> = HashMap::new();
+    // 1. One unique artifact stem per module key.
+    let mut stems: HashMap<String, &str> = HashMap::new();
     for entry in entries {
-        let mut symbols = Vec::new();
-        collect_export_as_symbols(&entry.module.ast.items, &mut symbols);
-        for symbol in symbols {
-            if let Some(owner) = seen.get(&symbol) {
+        let stem = module_key_stem(&entry.key);
+        if let Some(owner) = stems.get(&stem) {
+            if *owner == entry.key {
                 return Err(BackendError::new(
                     "NS8031",
                     format!(
-                        "export symbol '{symbol}' is claimed by both module '{owner}' and module '{}'",
+                        "module key '{}' appears more than once in the artifact",
                         entry.key
                     ),
                 ));
             }
-            seen.insert(symbol, entry.key.clone());
+            return Err(BackendError::new(
+                "NS8031",
+                format!(
+                    "module keys '{owner}' and '{}' both sanitize to the C artifact stem '{stem}'; rename one of them",
+                    entry.key
+                ),
+            ));
         }
+        stems.insert(stem, entry.key.as_str());
     }
-    Ok(())
+    // 2. Every definition the artifact emits claims one unique C symbol.
+    let mut claims: Vec<(String, String)> = Vec::new();
+    for entry in entries {
+        let stem = module_key_stem(&entry.key);
+        let mut symbols = Vec::new();
+        collect_export_as_symbols(&entry.module.ast.items, &mut symbols);
+        claims.extend(
+            symbols
+                .into_iter()
+                .map(|symbol| (symbol, format!("@export_as in module '{}'", entry.key))),
+        );
+        let mut functions = Vec::new();
+        collect_plain_fn_symbols(
+            &entry.module.ast.items,
+            &mut |name: &str| format!("ns_{stem}_{}", sanitize(name)),
+            &mut functions,
+        );
+        claims.extend(
+            functions
+                .into_iter()
+                .map(|symbol| (symbol, format!("a function in module '{}'", entry.key))),
+        );
+        let mut scripts = Vec::new();
+        collect_scripts(&entry.module.ast.items, &mut scripts);
+        let mut script_exports = Vec::new();
+        collect_script_export_symbols(&scripts, &stem, &mut script_exports);
+        claims.extend(script_exports.into_iter().map(|symbol| {
+            (
+                symbol,
+                format!("a @script export in module '{}'", entry.key),
+            )
+        }));
+    }
+    claim_symbols(claims.into_iter())
 }
 
 /// Registers every type declared by a dependency as the using module sees it â€”

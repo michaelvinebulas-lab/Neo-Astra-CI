@@ -1131,19 +1131,13 @@ impl<'a> Emitter<'a> {
         format!("new {}{}({})", ident(name), generics, values.join(", "))
     }
 
-    fn helper_capture_names(&self) -> Vec<String> {
-        let mut merged: BTreeMap<String, String> = BTreeMap::new();
-        for scope in &self.locals {
-            for (name, ty) in scope {
-                merged.insert(name.clone(), ty.clone());
-            }
-        }
-        merged.keys().cloned().collect()
-    }
-
     /// Visible locals are passed into generated helpers so block, map, `if`,
     /// and `match` expressions can read enclosing bindings. Pattern bindings
     /// are inlined as expressions by `bound()`, so they need no parameter.
+    ///
+    /// A `let` that would shadow any visible local is rejected in the
+    /// `StmtKind::Let` arm: the inner binding would collide with the helper
+    /// parameter of the same name.
     fn helper_captures(&self) -> (String, String) {
         let mut merged: BTreeMap<String, String> = BTreeMap::new();
         for scope in &self.locals {

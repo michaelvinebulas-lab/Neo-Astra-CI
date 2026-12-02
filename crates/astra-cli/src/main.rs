@@ -2025,7 +2025,7 @@ fn cmd_explain(args: &[String]) -> ExitCode {
     };
     if is_error_code(&file) {
         eprintln!(
-            "error: explanations are not bundled in this build; see spec-v0.1.md §14 or spec-v0.2.md §6"
+            "error: explanations are not bundled in this build; see spec-v0.1.md ┬º14 or spec-v0.2.md ┬º6"
         );
         return ExitCode::FAILURE;
     }

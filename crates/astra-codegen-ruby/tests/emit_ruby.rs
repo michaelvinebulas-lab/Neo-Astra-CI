@@ -481,10 +481,25 @@ fn generated_source_runs_under_ruby_when_interpreter_is_available() {
     if Command::new("ruby").arg("--version").output().is_err() {
         return;
     }
-    let generated = emit(
+    let generated = emit_v02(
         "pub fn main() -> i32 {\n\
              println(\"hello from ruby\")\n\
              println(1 + 2)\n\
+             let v: Option<i32> = Some(7)\n\
+             match v {\n\
+                 Some(n) => println(n),\n\
+                 None => println(0),\n\
+             }\n\
+             let r: Result<i32, str> = Err(\"bad\")\n\
+             match r {\n\
+                 Ok(_) => println(0),\n\
+                 Err(e) => println(e),\n\
+             }\n\
+             let mut total = 0\n\
+             for i in 1..4 {\n\
+                 total = total + i\n\
+             }\n\
+             println(total)\n\
              return 0\n\
          }",
     );
@@ -500,6 +515,10 @@ fn generated_source_runs_under_ruby_when_interpreter_is_available() {
     assert!(output.status.success(), "ruby run failed: {stderr}");
     assert!(stdout.contains("hello from ruby"), "stdout: {stdout}");
     assert!(stdout.contains('3'), "stdout: {stdout}");
+    // Wrapper patterns and range loops must execute, not merely parse.
+    assert!(stdout.contains('7'), "Some binding: {stdout}");
+    assert!(stdout.contains("bad"), "Err binding: {stdout}");
+    assert!(stdout.contains('6'), "range loop total 1+2+3: {stdout}");
 }
 
 // ── Stable rejections ─────────────────────────────────────────────────────────

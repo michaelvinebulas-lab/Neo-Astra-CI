@@ -7,7 +7,9 @@
 //! stream, so a wrong immediate encoding fails even when the byte length is
 //! right.
 
-use astra_codegen_mc::{emit_elf_object, emit_object, emit_text, lower, ModuleIr, Target};
+use astra_codegen_mc::{
+    emit_elf_object, emit_object, emit_text, lower, FunctionIr, Inst, ModuleIr, Target, Value,
+};
 use astra_core::parser::parse;
 
 fn lower_source(source: &str) -> ModuleIr {
@@ -47,7 +49,7 @@ fn decode_aarch64(bytes: &[u8]) -> i32 {
     assert_eq!(bytes.len() % 4, 0, "AArch64 instructions are 4 bytes");
     let mut w0: u32 = 0;
     let mut seen_ret = false;
-    for chunk in bytes.chunks_exact(4) {
+    for chunk in bytes.as_chunks::<4>().0 {
         let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         if word == 0xD65F_03C0 {
             seen_ret = true;
@@ -199,4 +201,103 @@ fn elf_objects_carry_the_right_machine_and_text() {
             "ELF .text must contain the raw stream for {target:?}"
         );
     }
+}
+
+#[test]
+fn emit_text_verifies_ir_before_emitting() {
+    // Hand-built IR that bypasses `lower` must be rejected, not listed.
+    let undefined = ModuleIr {
+        name: "app.bad".to_owned(),
+        functions: vec![FunctionIr {
+            name: "bad".to_owned(),
+            parameters: 0,
+            instructions: vec![Inst::Ret(Value::Temp(3))],
+        }],
+    };
+    for target in [Target::X86_64, Target::AArch64] {
+        let error = emit_text(&undefined, target).expect_err("listings must verify IR first");
+        assert_eq!(error.code, "NS8100", "{target:?}: {error:?}");
+    }
+
+    let duplicate = ModuleIr {
+        name: "app.bad".to_owned(),
+        functions: vec![FunctionIr {
+            name: "bad".to_owned(),
+            parameters: 0,
+            instructions: vec![
+                Inst::Const { dst: 0, value: 1 },
+                Inst::Const { dst: 0, value: 2 },
+                Inst::Ret(Value::Temp(0)),
+            ],
+        }],
+    };
+    assert_eq!(
+        emit_text(&duplicate, Target::X86_64)
+            .expect_err("duplicate SSA definitions must be rejected")
+            .code,
+        "NS8100"
+    );
+
+    // A valid module still lists, naming the documented return register.
+    let ok = lower_source("module app.mc\nfn answer() -> i32 { return 42 }");
+    assert!(emit_text(&ok, Target::X86_64)
+        .expect("listing")
+        .contains("ret %0 (rax)"));
+}
+
+#[test]
+fn duplicate_let_bindings_use_the_most_recent_binding() {
+    let ir = lower_source(
+        "module app.mc\nfn answer() -> i32 {\n let x = 1\n let x = 41\n return x + 1\n}",
+    );
+    // The shadowing `x = 41` must win: the folded return is 42, not 2.
+    assert_eq!(
+        emit_object(&ir, Target::X86_64).expect("object"),
+        [0xB8, 42, 0x00, 0x00, 0x00, 0xC3]
+    );
+    assert!(emit_text(&ir, Target::AArch64)
+        .expect("listing")
+        .contains("0 = const 42"));
+}
+
+#[test]
+fn integer_policy_is_unobservable_for_pure_constants() {
+    // Checked folding: expressions whose result would depend on the
+    // wrapping/safe/arbitrary policy are rejected instead of folded, and
+    // there is no policy knob in this backend to disagree with them.
+    for source in [
+        "module app.mc\nfn bad() -> i32 { return 9223372036854775807 + 1 }",
+        "module app.mc\nfn bad() -> i32 { return 1 / 0 }",
+        "module app.mc\nfn bad() -> i32 { return 1 +% 1 }",
+    ] {
+        let error = lower(&parse(source).expect("parse"))
+            .expect_err("policy-dependent folding must be rejected");
+        assert_eq!(error.code, "NS8001", "{source}: {error:?}");
+    }
+
+    // Out-of-range shifts are rejected too (shifts parse in edition 0.2).
+    let shift = astra_core::parser::parse_with_options(
+        "module app.mc\nfn bad() -> i32 { return 1 << 64 }",
+        astra_core::parser::ParseOptions {
+            edition: astra_core::edition::Edition::V0_2,
+        },
+    )
+    .expect("parse");
+    assert_eq!(
+        lower(&shift)
+            .expect_err("policy-dependent folding must be rejected")
+            .code,
+        "NS8001"
+    );
+
+    // A policy-independent constant folds to the same bytes on both targets.
+    let ir = lower_source("module app.mc\nfn answer() -> i32 { return 2 * 3 + 4 }");
+    assert_eq!(
+        emit_object(&ir, Target::X86_64).expect("x86_64 object"),
+        [0xB8, 10, 0x00, 0x00, 0x00, 0xC3]
+    );
+    assert_eq!(
+        emit_object(&ir, Target::AArch64).expect("aarch64 object"),
+        [0x40, 0x01, 0x80, 0x52, 0xC0, 0x03, 0x5F, 0xD6]
+    );
 }
