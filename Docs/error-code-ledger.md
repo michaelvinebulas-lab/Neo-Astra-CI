@@ -208,6 +208,25 @@ Within `NS`, the second digit is the phase:
 | `NS8022` | Fixed-size arrays are not supported by the C backend first slice |
 | `NS8024` | Printing this value type is not supported by the C backend first slice |
 | `NS8025` | The tuple type is unavailable for this tuple expression in the C backend |
+| `NS8032` | A function declares more than one error type, unsupported by the C backend first slice |
+| `NS8033` | A `@script` export declares more than one error type, unsupported by the C backend |
+| `NS8034` | Cross-module reference to a value; the C backend links cross-module function calls only |
+| `NS8035` | Call to a default import; import the symbol by name instead |
+| `NS8036` | Function values and indirect calls are unsupported by the C backend first slice |
+| `NS8037` | `match` over a scrutinee type the C backend cannot lower |
+| `NS8038` | Struct pattern match is unsupported by the C backend first slice |
+| `NS8039` | Tuple pattern match is unsupported by the C backend first slice |
+| `NS8040` | This enum variant pattern is unsupported by the C backend first slice |
+| `NS8041` | This literal pattern is unsupported by the C backend first slice |
+| `NS8042` | Unsupported pattern sub-position: a literal sub-pattern or a nested enum pattern |
+| `NS8043` | Member, tuple-field, or field access unsupported by the C backend first slice |
+| `NS8044` | Equality is only supported for primitive, `str`, and `bytes` values |
+| `NS8045` | Arithmetic is only supported on numeric values |
+| `NS8046` | This assignment target is unsupported by the C backend first slice |
+| `NS8047` | A range value appears outside a for-loop iterable |
+| `NS8048` | `dbg` is unsupported by the C backend first slice |
+| `NS8049` | This collection method is unsupported by the C backend first slice |
+| `NS8050` | `panic` / `abort` require a string literal message |
 | `NS8026` | Active target does not support the requested edition-0.3 construct |
 | `NS8027` | Order-dependent use of an unspecified query iteration order (edition 0.3) |
 | `NS8028` | Undeclared dynamic query forces unsupported parallel scheduling (edition 0.3) |
@@ -219,7 +238,7 @@ Within `NS`, the second digit is the phase:
 | `NS8006` | Rust toolchain resolution failure (target `rust`) |
 | `NS8100` | Machine-code backend unsupported construct in the current slice |
 
-Unallocated: `NS8005`, `NS8007`-`NS8010`, `NS8013`-`NS8016`, `NS8023`, `NS8032`-`NS8098`, `NS8101`-`NS8199`.
+Unallocated: `NS8005`, `NS8007`-`NS8010`, `NS8013`-`NS8016`, `NS8023`, `NS8051`-`NS8098`, `NS8101`-`NS8199`.
 
 ---
 

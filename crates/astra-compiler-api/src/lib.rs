@@ -2676,7 +2676,10 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":11,"method":"compile_project","params":{"apiVersion":"1.0","sources":[{"key":"lib","path":"src/lib.ns","text":"pub const MAX: i32 = 10\n"},{"key":"app/main","path":"src/main.ns","text":"import { MAX } from \"lib\"\npub fn main() -> i32 { return MAX }\n"}],"target":"c","mode":"core"}}"#,
         );
         assert!(output.contains(r#""ok":false"#), "{output}");
-        assert!(output.contains("NS8019"), "expected NS8019: {output}");
+        // A cross-module *value* reference: the C backend links cross-module
+        // calls only. Split out of `NS8019` (standalone-path imports) in the
+        // one-code-one-meaning pass.
+        assert!(output.contains("NS8034"), "expected NS8034: {output}");
     }
 
     #[test]

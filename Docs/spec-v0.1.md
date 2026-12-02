@@ -2064,14 +2064,33 @@ The generic instantiation export diagnostics (§11.5) are:
 | `NS8002` | A backend request or response is malformed or incomplete: invalid typed module, missing module, output path, entry module, or expected artifact |
 | `NS8003` | Manual memory is not supported by the JavaScript or TypeScript backend |
 | `NS8004` | A generated artifact path escapes the build output directory |
-| `NS8017` | Calling this callee is not supported by the C backend first slice |
+| `NS8017` | Calling this callee is not supported by the C backend first slice — a callee that is not a local function, builtin, method, or cross-module call. Function *values* are `NS8036` |
 | `NS8018` | A generic function requires monomorphization |
-| `NS8019` | Imports are not supported by the C backend first slice |
+| `NS8019` | Imports are not supported by the C backend **standalone** (single-module) path, which emits one self-contained module. Multi-error functions are `NS8032`, multi-error script exports `NS8033`, cross-module values `NS8034`, default-import calls `NS8035` |
 | `NS8020` | C member error: undeclared enum, argument-less enum variant, or missing struct field |
-| `NS8021` | C `for`-loop iteration is limited to arrays, maps, and bytes in the first slice |
+| `NS8021` | C `for`-loop iteration is limited to arrays, maps, and bytes in the first slice. Every other `NS8021` meaning was split out (see `NS8037`-`NS8049`) |
 | `NS8022` | Fixed-size arrays are not supported by the C backend first slice |
 | `NS8024` | Printing this value type is not supported by the C backend first slice |
 | `NS8025` | The tuple type is unavailable for this tuple expression in the C backend |
+| `NS8032` | A function declares more than one error type, unsupported by the C backend first slice |
+| `NS8033` | A `@script` export declares more than one error type, unsupported by the C backend |
+| `NS8034` | Cross-module reference to a value; the C backend links cross-module function calls only |
+| `NS8035` | Call to a default import; import the symbol by name instead |
+| `NS8036` | Function values and indirect calls are unsupported by the C backend first slice |
+| `NS8037` | `match` over a scrutinee type the C backend cannot lower |
+| `NS8038` | Struct pattern match is unsupported by the C backend first slice |
+| `NS8039` | Tuple pattern match is unsupported by the C backend first slice |
+| `NS8040` | This enum variant pattern is unsupported by the C backend first slice |
+| `NS8041` | This literal pattern is unsupported by the C backend first slice |
+| `NS8042` | Unsupported pattern sub-position: a literal sub-pattern or a nested enum pattern |
+| `NS8043` | Member, tuple-field, or field access unsupported by the C backend first slice |
+| `NS8044` | Equality is only supported for primitive, `str`, and `bytes` values |
+| `NS8045` | Arithmetic is only supported on numeric values |
+| `NS8046` | This assignment target is unsupported by the C backend first slice |
+| `NS8047` | A range value appears outside a for-loop iterable |
+| `NS8048` | `dbg` is unsupported by the C backend first slice |
+| `NS8049` | This collection method is unsupported by the C backend first slice |
+| `NS8050` | `panic` / `abort` require a string literal message |
 | `NS8099` | `Never` appears as a stored type, which the C backend cannot emit |
 
 ### 14.14 Tooling and configuration diagnostics

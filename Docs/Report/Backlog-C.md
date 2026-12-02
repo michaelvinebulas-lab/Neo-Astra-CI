@@ -90,17 +90,24 @@ deliver. They are what make the emitted C actually C.
       these are legitimate rejections or should lower differently.
       *Files:* `crates/astra-codegen-c/src/ty.rs`.
 
-- [ ] **`for`-loop iteration breadth.** **[reported]** `NS8021` limits
-      iteration to arrays, maps, and bytes. Confirm which scrutinee types are
-      rejected and whether ranges should be included.
+- [ ] **`for`-loop iteration breadth.** **[verified]** `emit.rs:2647` accepts
+      exactly `Array`, `Slice`, `Map`, and `Bytes` scrutinees and rejects
+      everything else (including `Range`) with `NS8021`. Ranges are *not*
+      iterable in emitted C. Note that `NS8021` is itself overloaded — see
+      contradiction 3 below.
       *Files:* `crates/astra-codegen-c/src/emit.rs`.
 
-- [ ] **Identify every callee that hits `NS8017`.** **[question]** `emit.rs:3637`
-      is a catch-all: `"calling this callee is not supported by the C backend
-      first slice"`. Until we know *which* callees fall in here, we cannot say
-      whether it is a real gap or dead code. Do this before scheduling anything
-      else against `NS8017`.
-      *Files:* `crates/astra-codegen-c/src/emit.rs`.
+- [ ] **Identify every callee that hits `NS8017`.** **[verified]**
+      `emit.rs:3637` is the fall-through arm of the callee match: it fires for
+      any callee that is not a local function, a builtin, a method, or a
+      cross-module call. The same code is also pushed from `ty.rs` for
+      `Type::Function` values. So `NS8017`'s real meaning is **indirect
+      function values and calls of non-callable expressions** — function
+      pointers, lambda values, and callee expressions in parentheses. The
+      message text is vague ("does not support this callee") and should say so.
+      Action: rewrite the message, then decide whether to implement the
+      subset (direct `fn`-typed parameters) or keep rejecting.
+      *Files:* `crates/astra-codegen-c/src/{emit,ty}.rs`.
 
 - [ ] **Undeclared enum/struct in member access (`NS8020`).** **[verified]**
       raised at `emit.rs:3762`, `3775`, `4553`, `5272`, `5334`. These read as
@@ -145,9 +152,22 @@ deliver. They are what make the emitted C actually C.
       cross the boundary and which are rejected.
       *Files:* `crates/astra-codegen-c/src/cstrip.rs`, `src/emit.rs`.
 
-- [ ] **Cross-module imports (`NS8019`).** **[reported]** described as
-      historical, with multi-module linking covering most cases but the code
-      remaining reserved. Decide: remove the reserved code or make it real.
+- [ ] **Cross-module imports (`NS8019`).** **[verified] — real, not historical,
+      and overloaded.** `NS8019` is pushed from **five** unrelated sites:
+      1. `emit.rs:151` — any `import` item in the **standalone**
+         (`generate_module`) path, because that path emits one self-contained
+         module. This is the only meaning the ledger records.
+      2. `emit.rs:1518` — a function with **more than one error type**.
+      3. `emit.rs:1589` — a `@script` export with more than one error type.
+      4. `emit.rs:3020` — a cross-module **value** reference (imported const,
+         struct, enum); only cross-module *calls* link.
+      5. `emit.rs:3446` — a call to a **default import**.
+      Cross-module *function calls* do link in the project path (`ns_<stem>_`
+      symbols, `emit.rs:3440`). So the correct statement is: the C backend
+      supports cross-module calls only, in the project path only, and the
+      standalone path supports no imports at all. Decide per site: split the
+      codes (needs `Docs/error-code-ledger.md`, **shared — announce first**) or
+      keep one code with five meanings (violates the D28 rule).
       *Files:* `crates/astra-codegen-c/src/emit.rs`, `Docs/error-code-ledger.md`.
 
 - [ ] **Consume an existing C library's headers.** **[question]** can an
@@ -156,9 +176,13 @@ deliver. They are what make the emitted C actually C.
       interop and a demo.
       *Files:* `crates/astra-codegen-c/src/emit.rs`.
 
-- [ ] **Task / Channel runtime (`tests/task_runtime.rs`).** **[reported]** C is
-      the only backend with an OS-thread task runtime. Confirm it is covered
-      by execution tests, not structure.
+- [ ] **Task / Channel runtime (`tests/task_runtime.rs`).** **[verified]**
+      Execution-based, not structural: the tests compile a generated program
+      with the host C compiler (`tests/task_runtime.rs:36`, `:74`), run the
+      binary, and assert stdout (`:188`, `:197`, `:230`, `:273`, `:322`). Covers
+      thread join, capture across child heaps, panic-as-`TaskError` at join,
+      cancellation, and the cancellation race. This is the strongest test story
+      in the workspace and is the model other backends should copy.
       *Files:* `crates/astra-codegen-c/tests/task_runtime.rs`.
 
 ## Workstream IV — ecosystem (package manager, packages, build)
@@ -169,9 +193,16 @@ deliver. They are what make the emitted C actually C.
       being opened — see the note in `Backlog-Rust.md` IV.1.
       *Files:* `crates/astra-cli/src/build.rs` **(shared)**.
 
-- [ ] **Link against external C libraries.** **[question]** does `astra build`
-      accept extra link flags or library paths, or is the emitted C always
-      self-contained? Self-contained is fine, but then say so.
+- [ ] **Link against external C libraries.** **[verified — by `cflags` only.**
+      `build.rs:1062` reads `cflags` from the target section and threads them
+      into both the compile and the cdylib link steps (`build.rs:594`, `:679`,
+      `:702`, `:767`, `:858`). There is no dedicated `libs` / `link` /
+      `ldflags` manifest key, so linking an external library means writing
+      `-lm` or `-L/path -lfoo` inside `targets.<name>.cflags`. Answer:
+      **not self-contained, but the mechanism is untyped and undocumented.**
+      Action: either document `cflags` as the interop mechanism or add proper
+      `libs`/`link` keys (both need `Docs/**` and manifest work — announce).
+      *Files:* `crates/astra-cli/src/build.rs` **(shared)**, `Docs/**`.
 
 - [ ] **Translate or link foreign C packages into an `astra build` executable.**
       **Deferred by agreement.** This is the long-term goal: pull a real C
@@ -184,6 +215,43 @@ deliver. They are what make the emitted C actually C.
       `Docs/error-code-ledger.md`.** **[verified]** `NS8030` and `NS8031` are
       already registered at lines 215–216, contrary to what the matrix P0 list
       claims. Do not re-add them.
+
+- [x] **Split the overloaded `NS8xxx` codes.** Done 2026-12-02. `NS8019`,
+      `NS8021`, and `NS8017` each carried several unrelated meanings; every
+      meaning now has its own code, and the three original codes keep only their
+      documented meaning.
+      - `NS8019` = standalone-path imports only (1 site, `emit.rs:151`).
+      - `NS8021` = for-loop iteration over an unsupported scrutinee only (1 site,
+        `emit.rs:2647`).
+      - `NS8017` = unsupported callee only (1 site, `emit.rs:3637`).
+      - New: `NS8032` multi-error function, `NS8033` multi-error script export,
+        `NS8034` cross-module value reference, `NS8035` default-import call,
+        `NS8036` function values/indirect calls (`ty.rs`), `NS8037` match
+        scrutinee, `NS8038` struct match, `NS8039` tuple match, `NS8040` enum
+        pattern, `NS8041` literal pattern, `NS8042` literal sub-pattern / nested
+        enum pattern, `NS8043` member / tuple-field / field access, `NS8044`
+        equality, `NS8045` arithmetic, `NS8046` assignment target, `NS8047`
+        range outside a for-loop, `NS8048` `dbg`, `NS8049` collection method,
+        `NS8050` `panic`/`abort` message.
+      All 18 codes are registered in `Docs/error-code-ledger.md` and
+      `Docs/spec-v0.1.md` §14.8; both `emit_c.rs` tests that pinned the old codes
+      (`project_rejects_cross_module_value_reference`,
+      `project_rejects_default_import_call`) now assert `NS8034`/`NS8035`.
+      Evidence: `cargo test -p astra-codegen-c` — 150 passed, 0 failed.
+      **No commit yet.** Working tree only; commit message to record the split.
+
+- [ ] **`NS8021` is still overloaded across backends.** **[verified 2026-12-02]**
+      The C split closed this for the C backend only. The other backends use
+      `NS8021` as their **generic** "unsupported construct" code, so the ledger
+      meaning ("C for-loop iteration is limited to arrays, maps, and bytes") is
+      contradicted by roughly 150 emissions elsewhere: `astra-codegen-go`
+      (~60 sites, e.g. "assert expects a condition", "import std.io", `spawn`,
+      `defer`), `astra-codegen-java` (~45), `astra-codegen-lua` (~22),
+      `astra-codegen-ruby` (~17), `astra-codegen-rust` (~15),
+      `astra-codegen-mc` (1). Their tests assert `NS8021` too, so any fix is
+      theirs, not mine. **Owner: the Rust owner for `-rust`, and whoever owns the
+      other backends.** Flag it; do not edit their files.
+      *Files (theirs):* `crates/astra-codegen-{rust,go,java,lua,ruby,mc}/src/**`.
 
 ---
 
@@ -202,3 +270,15 @@ here so nobody acts on the wrong one.
    `NS8xxx` rejections including fixed-size arrays. If C is not finished, the
    matrix measures against a moving target. This backlog assumes C is *not*
    finished, per the owner's instruction.
+
+3. **`NS8019`: one code, five meanings.** **[resolved 2026-12-02]** Split into
+   `NS8032`-`NS8035`; `NS8019` is now standalone-path imports only.
+
+4. **`NS8021` is not only about `for`-loops.** **[resolved 2026-12-02]** Split
+   into `NS8037`-`NS8049`; `NS8021` is now for-loop iteration only.
+
+5. **Does the standalone path matter at all?** `emit.rs:151` rejects imports in
+   `generate_module`, but the CLI only ever reaches the multi-module project
+   path (`cargo build` sees both). If nothing in-tree calls the standalone path
+   with imports, that rejection is dead code in practice — worth knowing before
+   scheduling "fix imports in standalone emission".

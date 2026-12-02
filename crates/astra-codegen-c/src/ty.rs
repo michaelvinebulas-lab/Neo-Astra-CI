@@ -631,7 +631,7 @@ impl TyCtxt {
             }
             Type::Function(_) => {
                 self.rejects.push(Reject {
-                    code: "NS8017",
+                    code: "NS8036",
                     message: "function values are not supported by the C backend first slice"
                         .into(),
                 });

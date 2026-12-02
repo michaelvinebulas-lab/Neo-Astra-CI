@@ -4042,7 +4042,7 @@ fn project_rejects_cross_module_value_reference() {
         ),
     ])
     .expect_err("cross-module value reference should be rejected");
-    assert_eq!(err.code, "NS8019");
+    assert_eq!(err.code, "NS8034");
     assert!(
         err.message.contains("MAX"),
         "diagnostic should name the symbol: {}",
@@ -4152,7 +4152,7 @@ fn project_rejects_default_import_call() {
         ),
     ])
     .expect_err("default import call should be rejected");
-    assert_eq!(err.code, "NS8019");
+    assert_eq!(err.code, "NS8035");
     assert!(
         err.message.contains("add"),
         "diagnostic should name the symbol: {}",

@@ -1515,7 +1515,7 @@ impl<'a> Emitter<'a> {
         let errs: Vec<Type> = f.error_set.iter().map(path_to_type).collect();
         if errs.len() > 1 {
             self.tcx.rejects.push(reject(
-                "NS8019",
+                "NS8032",
                 format!(
                     "function '{}' has multiple error types, unsupported by the C backend first slice",
                     f.name
@@ -1586,7 +1586,7 @@ impl<'a> Emitter<'a> {
         let errs: Vec<Type> = exp.error_set.iter().map(path_to_type).collect();
         if errs.len() > 1 {
             self.tcx.rejects.push(reject(
-                "NS8019",
+                "NS8033",
                 format!(
                     "script export '{}' has multiple error types, unsupported by the C backend",
                     exp.name
@@ -2879,7 +2879,7 @@ impl<'a> Emitter<'a> {
             ExprKind::Index { target, index } => self.index_c(target, index, e),
             ExprKind::Range { .. } => {
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8047",
                     "range values are only supported as a for-loop iterable in the C backend",
                 ));
                 "(NS_Unit){0}".into()
@@ -3017,7 +3017,7 @@ impl<'a> Emitter<'a> {
         // symbol that would not resolve at link time.
         if self.imports.contains_key(name) || self.default_imports.contains(name) {
             self.tcx.rejects.push(reject(
-                "NS8019",
+                "NS8034",
                 format!(
                     "cross-module reference to value '{name}' is not supported by the C backend; only cross-module function calls link"
                 ),
@@ -3094,7 +3094,7 @@ impl<'a> Emitter<'a> {
                     format!("({l} {sym} {r})")
                 } else {
                     self.tcx.rejects.push(reject(
-                        "NS8021",
+                        "NS8044",
                         "equality is only supported for primitive, str, and bytes values in the C backend first slice",
                     ));
                     "false".into()
@@ -3172,7 +3172,7 @@ impl<'a> Emitter<'a> {
         let numeric = matches!((&lt, &rt), (Some(a), Some(b)) if a.is_numeric() && b.is_numeric());
         if !numeric {
             self.tcx.rejects.push(reject(
-                "NS8021",
+                "NS8045",
                 "arithmetic is only supported on numeric values in the C backend first slice",
             ));
             return "0".into();
@@ -3311,7 +3311,7 @@ impl<'a> Emitter<'a> {
             }
             _ => {
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8046",
                     "this assignment target is not supported by the C backend first slice",
                 ));
                 "0".into()
@@ -3409,7 +3409,7 @@ impl<'a> Emitter<'a> {
                     "assert" => return self.assert_c(args),
                     "dbg" => {
                         self.tcx.rejects.push(reject(
-                            "NS8021",
+                            "NS8048",
                             "dbg is not supported by the C backend first slice",
                         ));
                         return "(NS_Unit){0}".into();
@@ -3443,7 +3443,7 @@ impl<'a> Emitter<'a> {
                 // A default import has no C symbol to call into this slice.
                 if self.default_imports.contains(name) {
                     self.tcx.rejects.push(reject(
-                        "NS8019",
+                        "NS8035",
                         format!(
                             "call to default import '{name}' is not supported by the C backend; import the symbol by name"
                         ),
@@ -4324,7 +4324,7 @@ impl<'a> Emitter<'a> {
             }
             _ => {
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8049",
                     format!("method '.{name}()' is not supported by the C backend first slice"),
                 ));
                 "0".into()
@@ -4441,7 +4441,7 @@ impl<'a> Emitter<'a> {
                     return format!("({t})._{idx}");
                 }
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8043",
                     "tuple field access is not supported by the C backend first slice",
                 ));
                 "0".into()
@@ -4449,7 +4449,7 @@ impl<'a> Emitter<'a> {
             _ => {
                 let _ = e;
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8043",
                     format!(
                         "field access '.{member}' is not supported by the C backend first slice"
                     ),
@@ -5159,7 +5159,7 @@ impl<'a> Emitter<'a> {
             }
             _ => {
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8037",
                     "matching this type is not supported by the C backend first slice",
                 ));
             }
@@ -5296,7 +5296,7 @@ impl<'a> Emitter<'a> {
                 }
                 _ => {
                     self.tcx.rejects.push(reject(
-                        "NS8021",
+                        "NS8040",
                         "this enum pattern is not supported by the C backend first slice",
                     ));
                 }
@@ -5362,7 +5362,7 @@ impl<'a> Emitter<'a> {
             }
         }
         self.tcx.rejects.push(reject(
-            "NS8021",
+            "NS8038",
             "this struct match is not supported by the C backend first slice",
         ));
     }
@@ -5377,7 +5377,7 @@ impl<'a> Emitter<'a> {
     ) {
         let Some(PatternKind::Tuple(subpats)) = arms.first().map(|a| &a.pattern.kind) else {
             self.tcx.rejects.push(reject(
-                "NS8021",
+                "NS8039",
                 "tuple match is not supported by the C backend first slice",
             ));
             return;
@@ -5427,7 +5427,7 @@ impl<'a> Emitter<'a> {
                 }
                 _ => {
                     self.tcx.rejects.push(reject(
-                        "NS8021",
+                        "NS8041",
                         "this literal pattern is not supported by the C backend first slice",
                     ));
                 }
@@ -5600,13 +5600,13 @@ impl<'a> Emitter<'a> {
             }
             PatternKind::Literal(_) => {
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8042",
                     "literal sub-patterns are not supported in this position by the C backend first slice",
                 ));
             }
             PatternKind::Variant { .. } => {
                 self.tcx.rejects.push(reject(
-                    "NS8021",
+                    "NS8042",
                     "nested enum patterns are not supported by the C backend first slice",
                 ));
             }
@@ -5742,7 +5742,7 @@ impl<'a> Emitter<'a> {
     fn panic_c(&mut self, message: &Expr) -> String {
         if !matches!(&message.kind, ExprKind::Literal(Literal::String(_))) {
             self.tcx.rejects.push(reject(
-                "NS8021",
+                "NS8050",
                 "panic requires a string literal in the C backend first slice",
             ));
             return "((void*)0)".into();
@@ -5756,7 +5756,7 @@ impl<'a> Emitter<'a> {
     fn abort_c(&mut self, message: &Expr) -> String {
         if !matches!(&message.kind, ExprKind::Literal(Literal::String(_))) {
             self.tcx.rejects.push(reject(
-                "NS8021",
+                "NS8050",
                 "abort requires a string literal in the C backend first slice",
             ));
             return "((void*)0)".into();

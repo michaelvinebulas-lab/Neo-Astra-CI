@@ -6,6 +6,12 @@
 language surface in the Neo Astra workspace, records what each one actually
 lacks relative to the C backend, and lists the work required to close those
 gaps. This document is the single source of truth for backend parity planning.
+**Supersession note (2026-12-02):** the per-backend sections have been split
+into two owned backlogs kept current by their owners — [`Backlog-C.md`](Backlog-C.md)
+(the C backend owner; supersedes the C-specific sections and the C rows of the
+gap ledger below) and [`Backlog-Rust.md`](Backlog-Rust.md) (the Rust backend
+owner). This document remains the cross-backend view; when a backlog closes an
+item here, the backlog wins.
 **References:** `Docs/spec-v0.1.md` §16, `Docs/spec-v0.3.md`,
 `Docs/Report/LanguageSurfaces-1.4.md`, `Docs/Report/LanguageSurfaces-1.4-Rust.md`,
 `Docs/Report/LanguageSurfaces-1.4-MoreTargets.md`,
