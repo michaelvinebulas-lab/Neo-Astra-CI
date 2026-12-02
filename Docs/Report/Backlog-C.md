@@ -171,11 +171,28 @@ deliver. They are what make the emitted C actually C.
       3. Tuples are not iterable in a `for` loop (`NS8021`), consistent with
          dynamic arrays' nearest behavior.
 
-- [ ] **`Never` as a stored type, and unresolved types.** **[verified]**
-      `ty.rs:587` maps `Type::Never` to `void` under `NS8099`; `ty.rs:685`
-      maps `Type::Error`/`Unknown` to `void*` under `NS8099`. Decide whether
-      these are legitimate rejections or should lower differently.
-      *Files:* `crates/astra-codegen-c/src/ty.rs`.
+- [x] **`Never` as a stored type, and unresolved types.** Decided and closed
+      2026-12-02. Probing real source first showed only *one* of the three is
+      reachable from a valid program: a bare `None` (`Option<Unknown>`). The
+      others are defended by the frontend — `1 + panic(...)` is rejected with
+      `NS4001` and an unhandled fallible call with `NS4011`, so neither reaches
+      codegen.
+      **Decision: keep the rejection, split the codes, and say why.** Lowering
+      `Unknown` to `NS_Unit` was considered and rejected — a later `Some(3)`
+      would then store an `i32` in a unit payload, silently. So the payload
+      stays unrepresentable and the diagnostic names the fix.
+      - `NS8099` keeps its single meaning: `Never` as a stored type (from
+        `panic`/`abort` or a never-returning call), with a message that names
+        the source construct.
+      - `NS8052` (new): an unconstrained literal payload — a bare `None` or an
+        empty array's element type — needs an annotation.
+      - `NS8053` (new): an error-recovery type reached codegen, which is a
+        compiler bug rather than a user gap, because a frontend error means the
+        program was already rejected.
+      Verified by two tests: a bare `None` reports `NS8052`, and an annotated
+      `Option<i32>` still prints `None`.
+      *Files:* `crates/astra-codegen-c/src/ty.rs`, `tests/emit_c.rs`,
+      `Docs/error-code-ledger.md`, `Docs/spec-v0.1.md`.
 
 - [ ] **`for`-loop iteration breadth.** **[verified]** `emit.rs:2647` accepts
       exactly `Array`, `Slice`, `Map`, and `Bytes` scrutinees and rejects

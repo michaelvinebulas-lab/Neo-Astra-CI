@@ -4917,3 +4917,54 @@ fn tuple_pattern_literal_sub_pattern_is_rejected() {
         "a literal tuple sub-pattern should be rejected"
     );
 }
+
+
+
+// ---------------------------------------------------------------------------
+// Unconstrained payloads (Backlog-C.md I.4)
+//
+// A bare `None` types as `Option<Unknown>` and an empty `[]` as `[Unknown]`.
+// Lowering `Unknown` to `NS_Unit` was considered and rejected: a later
+// `Some(3)` would then store an `i32` in a unit payload, silently. So the
+// payload stays unrepresentable and the user is told what to annotate, with a
+// code of its own (`NS8052`) rather than sharing `Never`'s `NS8099`.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_bare_none_needs_a_type_and_says_so() {
+    let code = compile_error_code(
+        "module app.never\n\
+         pub fn main() -> i32 {\n\
+         \x20   let nothing = None\n\
+         \x20   println(nothing)\n\
+         \x20   return 0\n\
+         }\n",
+        Mode::Core,
+    );
+    assert_eq!(code, "NS8052", "expected NS8052, got {code}");
+    assert_clang_ok(&compile_and_emit(
+        "module app.never\n\
+         pub fn main() -> i32 {\n\
+         \x20   let nothing: Option<i32> = None\n\
+         \x20   println(nothing)\n\
+         \x20   return 0\n\
+         }\n",
+    ));
+}
+
+#[test]
+fn an_annotated_none_renders_none() {
+    let out = compile_and_emit(
+        "module app.never\n\
+         pub fn main() -> i32 {\n\
+         \x20   let nothing: Option<i32> = None\n\
+         \x20   println(nothing)\n\
+         \x20   return 0\n\
+         }\n",
+    );
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&out) else {
+        return;
+    };
+    assert!(ok, "stderr:\n{stderr}");
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), vec!["None"], "{stdout}");
+}

@@ -133,6 +133,8 @@ pub const CATALOG: &str = concat!(
     "NS8049|0.1|This collection method is unsupported by the C backend first slice\n",
     "NS8050|0.1|`panic` / `abort` require a string literal message\n",
     "NS8051|0.1|A fixed-size array of length zero is not supported by the C backend\n",
+    "NS8052|0.1|An unconstrained literal payload needs a type on this target: annotate the binding, parameter, or return type\n",
+    "NS8053|0.1|An error-recovery type reached code generation; the frontend should have rejected the program first\n",
     "NS8099|0.1|`Never` appears as a stored type, which the C backend cannot emit\n",
     "NS9000|0.1|Unexpected CLI or tooling failure; not a source diagnostic\n",
     "NS9001|0.1|No manifest found; exactly one `core.json` or `core.toml` is required\n",

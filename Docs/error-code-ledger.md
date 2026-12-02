@@ -207,6 +207,8 @@ Within `NS`, the second digit is the phase:
 | `NS8021` | C `for`-loop iteration is limited to arrays, maps, and bytes in the first slice |
 | `NS8022` | A fixed-size array of a GC-managed element type is not supported by the C backend first slice: the inline members have no GC shape, so the slots would go untraced |
 | `NS8051` | A fixed-size array of length zero is not supported by the C backend (C17 has no zero-length arrays) |
+| `NS8052` | An unconstrained literal payload (a bare `None`, or an empty array's element type) needs a type on this target: annotate the binding, parameter, or return type |
+| `NS8053` | An error-recovery type reached code generation; the frontend should have rejected the program first (compiler bug, not a user gap) |
 | `NS8024` | Printing this value type is not supported by the C backend first slice |
 | `NS8025` | The tuple type is unavailable for this tuple expression in the C backend |
 | `NS8032` | A function declares more than one error type, unsupported by the C backend first slice |
@@ -239,7 +241,7 @@ Within `NS`, the second digit is the phase:
 | `NS8006` | Rust toolchain resolution failure (target `rust`) |
 | `NS8100` | Machine-code backend unsupported construct in the current slice |
 
-Unallocated: `NS8005`, `NS8007`-`NS8010`, `NS8013`-`NS8016`, `NS8023`, `NS8052`-`NS8098`, `NS8101`-`NS8199`.
+Unallocated: `NS8005`, `NS8007`-`NS8010`, `NS8013`-`NS8016`, `NS8023`, `NS8054`-`NS8098`, `NS8101`-`NS8199`.
 
 ---
 

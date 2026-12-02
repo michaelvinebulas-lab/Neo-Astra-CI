@@ -583,9 +583,11 @@ impl TyCtxt {
             Type::Range(_) => "NS_Unit".into(),
             Type::Unit => "NS_Unit".into(),
             Type::Never => {
+                // Reachable from `panic`/`abort` and from a never-returning
+                // call. C has no bottom type, so a stored `Never` is rejected.
                 self.rejects.push(Reject {
                     code: "NS8099",
-                    message: "Never appears as a stored type, which the C backend cannot emit"
+                    message: "`Never` appears as a stored type, which has no C representation; it comes from a `panic`, an `abort`, or a call that never returns"
                         .into(),
                 });
                 "void".into()
@@ -708,10 +710,26 @@ impl TyCtxt {
                 });
                 sanitize(name)
             }
-            Type::Error | Type::Unknown => {
+            Type::Error => {
+                // Recovery after a frontend diagnostic. A frontend error means
+                // the program was rejected before this point, so reaching
+                // codegen at all is a compiler bug rather than a user gap.
                 self.rejects.push(Reject {
-                    code: "NS8099",
-                    message: "an unresolved or recovery type reached the C backend".into(),
+                    code: "NS8053",
+                    message: "an error-recovery type reached code generation; the frontend should have rejected the program first (compiler bug)"
+                        .into(),
+                });
+                "void*".into()
+            }
+            Type::Unknown => {
+                // An unconstrained literal payload: a bare `None`, or the element
+                // type of an empty array literal. It is *not* lowered to `NS_Unit`,
+                // because a later `Some(3)` would then store an `i32` in a unit
+                // payload. The fix is on the user side, so say so.
+                self.rejects.push(Reject {
+                    code: "NS8052",
+                    message: "an unconstrained literal payload needs a type on this target: annotate the binding, the parameter, or the return type (a bare `None`, or `[]`, has no payload type the C backend can fix)"
+                        .into(),
                 });
                 "void*".into()
             }

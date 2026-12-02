@@ -2071,6 +2071,8 @@ The generic instantiation export diagnostics (§11.5) are:
 | `NS8021` | C `for`-loop iteration is limited to arrays, maps, and bytes in the first slice. Every other `NS8021` meaning was split out (see `NS8037`-`NS8049`) |
 | `NS8022` | A fixed-size array of a GC-managed element type is not supported by the C backend first slice |
 | `NS8051` | A fixed-size array of length zero is not supported by the C backend |
+| `NS8052` | An unconstrained literal payload needs a type on this target: annotate the binding, parameter, or return type |
+| `NS8053` | An error-recovery type reached code generation; the frontend should have rejected the program first |
 | `NS8024` | Printing this value type is not supported by the C backend first slice |
 | `NS8025` | The tuple type is unavailable for this tuple expression in the C backend |
 | `NS8032` | A function declares more than one error type, unsupported by the C backend first slice |
