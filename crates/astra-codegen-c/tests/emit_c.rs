@@ -4625,3 +4625,40 @@ fn fixed_array_hello_world_runs() {
         "unexpected output:\n{stdout}"
     );
 }
+
+#[test]
+fn fixed_array_nests_and_returns_by_value() {
+    // Nested fixed arrays and a fixed-array return value. Both rely on the
+    // one-field struct representation: the inner array is a member of the outer
+    // struct, and returning by value is a plain struct return.
+    let src = "module app.fixed\n\
+         struct Matrix {\n\
+         \x20   rows: [[i32; 2]; 3]\n\
+         }\n\
+         fn make() -> [i32; 2] {\n\
+         \x20   return [7, 8]\n\
+         }\n\
+         pub fn main() -> i32 {\n\
+         \x20   let grid: [[i32; 2]; 3] = [[1, 2], [3, 4], [5, 6]]\n\
+         \x20   let pair = make()\n\
+         \x20   let m = Matrix { rows: grid }\n\
+         \x20   let total = grid[2][1] + pair[0] + m.rows[1][0]\n\
+         \x20   println(total)\n\
+         \x20   return 0\n\
+         }\n";
+    let c_source = compile_and_emit(src);
+    assert!(
+        c_source.contains("typedef struct { NS_FixedArray_i32_2 _0[3]; } NS_FixedArray_FixedArray_i32_2_3;"),
+        "nested typedef missing:\n{c_source}"
+    );
+    assert!(
+        c_source.contains("(NS_FixedArray_i32_2){ ._0 = { 7, 8 } };"),
+        "fixed-array return missing:\n{c_source}"
+    );
+    assert_clang_ok(&c_source);
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&c_source) else {
+        return;
+    };
+    assert!(ok, "execution failed:\nstderr:\n{stderr}");
+    assert_eq!(stdout.trim(), "16", "unexpected result:\n{stdout}");
+}

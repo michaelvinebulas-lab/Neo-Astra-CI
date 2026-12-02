@@ -91,6 +91,24 @@ deliver. They are what make the emitted C actually C.
       *Files:* `crates/astra-codegen-c/src/{ty,emit}.rs`,
       `tests/emit_c.rs`, `Docs/error-code-ledger.md`, `Docs/spec-v0.1.md`.
 
+      **Review findings (2026-12-02), each a follow-up and none a blocker:**
+      1. **No bounds check on fixed-array indexing.** The dynamic-array path panics
+         through `astra_array_index`; the fixed path emits `_0[i]` unchecked, so
+         `nums[9]` is undefined behaviour in the emitted C. Inconsistent with the
+         rest of the backend. Decide: bounds-check the fixed path too, or document
+         the difference in the spec.
+      2. **Large `N` has no cap.** `[i32; 1_000_000]` emits a one-million-element
+         stack struct. Correct but pathological; a size cap with a stable code may
+         be warranted.
+      3. **`.get(i)` and `.slice()` fall to the generic collection-method reject
+         (`NS8049`)**, whose message reads oddly for arrays.
+      4. **`shape_ref` has no `FixedArray` arm** — the reason for the NS8022
+         restriction above. Adding the arm unlocks `[str; N]` and nested managed
+         elements.
+      5. `[T; N]` only becomes fixed under a declared type; an unannotated
+         literal stays a dynamic `[T]`. Documented checker behavior, worth stating
+         in the public docs so it is not mistaken for a backend limitation.
+
 - [ ] **Print arbitrary value types.** **[verified]** `emit.rs:4365` rejects
       any `println` argument that is not a primitive with `NS8024`. You cannot
       debug-print a struct, enum, `Option`, or `Result`. This blocks ordinary
