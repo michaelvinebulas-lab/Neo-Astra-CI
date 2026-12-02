@@ -22,7 +22,7 @@ commit. An item is done when the commit is named, not when the box is checked.
 Items are numbered `workstream.item` — **IV.6** means workstream IV, item 6.
 Workstream IV is split across two sections (reachability near the top,
 ecosystem further down) and its numbering runs continuously across both, so
-IV.9 follows III.2.
+IV.10 follows III.2.
 
 ---
 
@@ -120,11 +120,19 @@ substring assertions.
       *Files:* `orchestrator/packages/cli/src/index.ts`,
       `orchestrator/tests/codegen-js.test.mjs`.
 
-- [ ] **IV.4 — Confirm `astra doctor --target rust` still passes.** **[verified]**
-      `main.rs:1319` allows `c | native | `rust``. Rust already works; Go does
-      not (`go` is absent from that match). Do not break this while opening the
-      build gate.
-      *Files:* `crates/astra-cli/src/main.rs` **(shared)**.
+- [x] **IV.4 — Confirm `astra doctor --target rust` still passes.**
+      **Done** (`89f229f`). Confirmed after IV.1 and IV.2 opened the build
+      gate: `astra doctor --target rust` exits 0 and resolves `rustc 1.100.0
+      (0ef1bc386 2026-11-09)` on the `path:rustc` rung, in both plain and
+      `--json` output (`"ok": true`, `winner.version` set). `c` and `native`
+      pass too. `main.rs:1319` still reads `c | native | rust`, and neither
+      build commit touched it — the gate lives in `main.rs`, the build table
+      in `build.rs`.
+      Nothing asserted any of this, so the closing commit adds two tests to
+      `crates/astra-cli/tests/cli_output.rs`: `--target rust` must pass and
+      name rustc; `--target go` must be refused with the gate's own message.
+      Measuring it also exposed the gap now recorded as IV.9.
+      *Files:* `crates/astra-cli/tests/cli_output.rs`.
 
 - [ ] **IV.5 — Toolchain resolution exists — keep it honest.** **[verified]**
       `crates/astra-toolchain/src/rust.rs` implements the ladder
@@ -154,6 +162,22 @@ substring assertions.
 - [ ] **IV.8 — `@export_as` and generic instantiation exports.** **[reported]**
       matrix §4.3 item 12.
       *Files:* `crates/astra-codegen-rust/src/emit.rs`.
+
+- [ ] **IV.9 — `astra doctor` covers 3 targets; `astra build` has a path for
+      18.** **[verified]** Measured while closing IV.4. `main.rs:1319` gates
+      doctor on `c | native | rust`, and a run across all 16 declared targets
+      confirms only those three pass; the other 13 fail with `NS8001 "not
+      supported by astra doctor"`. Meanwhile `build_step_for` in `build.rs`
+      has a step for eighteen backends — Emit for `c`/`lua`/`ruby`/`mc*`,
+      HostC for `native`, Cargo for `rust`, Go for `go`, Java for `java`, Wat
+      for `wasm*`, plus the `js`/`ts` bridge. So `astra build --target go`
+      works while `astra doctor --target go` refuses: doctor can no longer
+      answer "is my toolchain ready" for anything but C and Rust.
+      Closing it needs a probe per target (the `doctor_rust` ladder is the
+      model) and a gate derived from the build table instead of a hard-coded
+      three-item match.
+      *Files:* `crates/astra-cli/src/main.rs` **(shared)**,
+      `crates/astra-toolchain/**` **(shared)**.
 
 ## Workstream I — core features
 
@@ -239,20 +263,20 @@ substring assertions.
 
 ## Workstream IV — ecosystem (continued)
 
-- [ ] **IV.9 — Cargo adapter and generated `Cargo.toml`.** **[reported]** §4.3 says
+- [ ] **IV.10 — Cargo adapter and generated `Cargo.toml`.** **[reported]** §4.3 says
       this already exists. **[question]** confirm it, and confirm whether the
       generated manifest is written by `astra build` or only by tests.
       *Files:* `crates/astra-codegen-rust/src/lib.rs`, `crates/astra-cli/src/build.rs`
       **(shared)**.
 
-- [ ] **IV.10 — Translate or link foreign Rust packages into an `astra build`
+- [ ] **IV.11 — Translate or link foreign Rust packages into an `astra build`
       executable.** **Deferred by agreement.** The long-term goal: pull a crate
       from crates.io into an Astra build output. Do not start until IV.1
       (`astra build --target rust`) is closed — there is no point resolving a
       crate dependency when the build path cannot yet invoke `rustc`.
       *Files:* TBD, will need `crates/astra-cli/src/build.rs` **(shared)**.
 
-- [ ] **IV.11 — Register any new `NS8xxx` in `Docs/error-code-ledger.md` (shared).**
+- [ ] **IV.12 — Register any new `NS8xxx` in `Docs/error-code-ledger.md` (shared).**
 
 ---
 
@@ -272,7 +296,7 @@ substring assertions.
 5. I.1–I.13 and II.2 — the language gaps, each provable with a real
    `astra build`.
 
-Do not start IV.10 (foreign crate linking) or I.4 (`Task`/`Channel`) before
+Do not start IV.11 (foreign crate linking) or I.4 (`Task`/`Channel`) before
 step 1 lands — it has landed.
 
 **Next concrete candidate:** the workstream I language gaps. Every one of them
