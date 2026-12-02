@@ -109,16 +109,47 @@ fn doctor_still_probes_rust_after_the_build_gate_opened() {
 }
 
 #[test]
-fn doctor_refuses_a_target_it_has_no_probe_for() {
-    // The gate must stay honest. `go` builds, but doctor has no probe for it,
-    // so it says so instead of borrowing another target's toolchain or
-    // defaulting to a probe that reports the wrong binary.
-    let output = run(&["doctor", "--target", "go"]);
+fn doctor_refuses_a_target_that_is_not_buildable() {
+    // The gate derives from the build table, so the only thing doctor turns
+    // away is a target `astra build` cannot drive either.
+    let output = run(&["doctor", "--target", "nova"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(!output.status.success());
     assert!(
-        stderr.contains("target 'go' is not supported by astra doctor"),
+        stderr.contains("target 'nova' is not a buildable target"),
         "{stderr}"
     );
+}
+
+#[test]
+fn doctor_does_not_refuse_a_target_that_build_supports() {
+    // Regression: doctor used to allow only c, native and rust, so every other
+    // buildable target was refused even though `astra build` drives it. Whether
+    // `go` resolves depends on the machine; not being refused must not.
+    let output = run(&["doctor", "--target", "go"]);
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !combined.contains("is not a buildable target"),
+        "go must not be refused: {combined}"
+    );
+}
+
+#[test]
+fn doctor_reports_no_toolchain_for_an_emit_only_target() {
+    // `lua` emits source and runs nothing, so there is nothing to resolve and
+    // the answer is a pass rather than a refusal.
+    let output = run(&["doctor", "--target", "lua"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "doctor --target lua must pass\nstdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("no toolchain required"), "{stdout}");
 }

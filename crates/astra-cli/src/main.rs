@@ -1316,7 +1316,7 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|_| ".".to_owned());
 
-    if !matches!(target.as_str(), "c" | "native" | "rust") {
+    let Some(probe) = build::doctor_probe_for(&target) else {
         if json {
             #[derive(serde::Serialize)]
             struct DoctorFailure {
@@ -1328,7 +1328,10 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
                 error: reported_json(
                     "NS8001",
                     "error",
-                    &format!("Target '{}' is not supported by astra doctor.", target),
+                    &format!(
+                        "Target '{}' is not a buildable target, so astra doctor has nothing to resolve for it.",
+                        target
+                    ),
                     None,
                     None,
                     None,
@@ -1340,10 +1343,12 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
                 serde_json::to_string_pretty(&failure).unwrap_or_default()
             );
         } else {
-            eprintln!("astra-native: target '{target}' is not supported by astra doctor.");
+            eprintln!(
+                "astra-native: target '{target}' is not a buildable target, so astra doctor has nothing to resolve for it."
+            );
         }
         return ExitCode::FAILURE;
-    }
+    };
 
     if target == "rust" {
         let result = astra_toolchain::rust::doctor_rust(
@@ -1377,6 +1382,73 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
         };
     }
 
+    if let build::DoctorProbe::Path {
+        override_key,
+        binary,
+        version_args,
+        family,
+        install_hint,
+    } = probe
+    {
+        let (ok, result) =
+            path_toolchain_doctor(override_key, binary, version_args, family, install_hint);
+        if json {
+            #[derive(serde::Serialize)]
+            struct PathDoctorReport {
+                ok: bool,
+                doctor: astra_toolchain::doctor::DoctorResult,
+            }
+            let out = PathDoctorReport { ok, doctor: result };
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        } else {
+            for attempt in &result.attempts {
+                println!("  {}: {}", attempt.rung, attempt.detail);
+            }
+            if let Some(winner) = &result.winner {
+                println!("resolved: {} ({})", winner.path, winner.version);
+            } else if let Some(error) = &result.error {
+                eprintln!("unresolved: {error}");
+            }
+        }
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    if matches!(probe, build::DoctorProbe::None) {
+        // Nothing to resolve, and that is a pass: the target's output is the
+        // artifact. Reported as a real result rather than silently succeeding
+        // so `--json` consumers can see why there is no winner.
+        let result = astra_toolchain::doctor::DoctorResult {
+            attempts: vec![astra_toolchain::doctor::Attempt {
+                rung: "none".to_owned(),
+                detail: format!("astra build invokes no external toolchain for target '{target}'"),
+            }],
+            winner: None,
+            error: None,
+        };
+        if json {
+            #[derive(serde::Serialize)]
+            struct NoToolchainReport {
+                ok: bool,
+                doctor: astra_toolchain::doctor::DoctorResult,
+            }
+            let out = NoToolchainReport {
+                ok: true,
+                doctor: result,
+            };
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        } else {
+            println!(
+                "no toolchain required: astra build invokes no external toolchain for target '{target}'"
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    // `DoctorProbe::CCompiler` falls through to the manifest and ladder below.
     let (build, build_present) = match load_build_manifest(&directory) {
         Ok(value) => value,
         Err(error) => {
@@ -1467,6 +1539,128 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Resolves a toolchain by environment override, then `PATH`.
+///
+/// The two-rung ladder [`astra_toolchain::rust::doctor_rust`] uses, without
+/// the `rustup` pin rung: there is nothing to pin for `go`, `javac`,
+/// `wat2wasm` or `node`. The binary is found the way `astra build` finds it,
+/// so doctor reports on the same executable a build would spawn — including
+/// `.cmd` shims, which a bare `Command::new` cannot launch on Windows.
+fn path_toolchain_doctor(
+    override_key: &str,
+    binary: &str,
+    version_args: &[&str],
+    family: &str,
+    install_hint: &str,
+) -> (bool, astra_toolchain::doctor::DoctorResult) {
+    use astra_toolchain::doctor::{Attempt, DoctorResult, Winner};
+
+    let mut attempts: Vec<Attempt> = Vec::new();
+
+    if let Ok(value) = std::env::var(override_key)
+        && !value.trim().is_empty()
+    {
+        let rung = format!("env:{override_key}");
+        let path = value.trim().to_owned();
+        match run_for_version(&path, version_args) {
+            Ok(version) => {
+                attempts.push(Attempt {
+                    rung: rung.clone(),
+                    detail: format!("{path} -> {version}"),
+                });
+                return (
+                    true,
+                    DoctorResult {
+                        attempts,
+                        winner: Some(Winner {
+                            rung,
+                            id: binary.to_owned(),
+                            family: family.to_owned(),
+                            path,
+                            version,
+                        }),
+                        error: None,
+                    },
+                );
+            }
+            Err(reason) => attempts.push(Attempt {
+                rung,
+                detail: format!("{path} rejected: {reason}"),
+            }),
+        }
+    }
+
+    let rung = format!("path:{binary}");
+    match build::find_on_path(binary) {
+        Some(path) => match run_for_version(&path, version_args) {
+            Ok(version) => {
+                attempts.push(Attempt {
+                    rung: rung.clone(),
+                    detail: format!("{binary} -> {version}"),
+                });
+                return (
+                    true,
+                    DoctorResult {
+                        attempts,
+                        winner: Some(Winner {
+                            rung,
+                            id: binary.to_owned(),
+                            family: family.to_owned(),
+                            path,
+                            version,
+                        }),
+                        error: None,
+                    },
+                );
+            }
+            Err(reason) => attempts.push(Attempt {
+                rung,
+                detail: format!("{binary} rejected: {reason}"),
+            }),
+        },
+        None => attempts.push(Attempt {
+            rung,
+            detail: format!("{binary} not available"),
+        }),
+    }
+
+    (
+        false,
+        DoctorResult {
+            attempts,
+            winner: None,
+            error: Some(format!("NS8006: no usable {binary} found; {install_hint}")),
+        },
+    )
+}
+
+/// Runs a toolchain's version flag and returns its first line.
+///
+/// `javac -version` writes to stderr on some JDKs and stdout on others, so the
+/// non-empty stream wins.
+fn run_for_version(path: &str, version_args: &[&str]) -> Result<String, String> {
+    let mut command = build::toolchain_command(path);
+    command.args(version_args);
+    let output = command.output().map_err(|error| error.to_string())?;
+    let text = if output.stdout.is_empty() {
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    } else {
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let first = text.lines().next().unwrap_or_default().trim().to_owned();
+    if output.status.code() != Some(0) {
+        return Err(if first.is_empty() {
+            format!("exit code {:?}", output.status.code())
+        } else {
+            first
+        });
+    }
+    if first.is_empty() {
+        return Err("no version output".to_owned());
+    }
+    Ok(first)
 }
 
 struct ProjectArgs {

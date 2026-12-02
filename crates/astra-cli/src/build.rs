@@ -1270,6 +1270,76 @@ fn backend_is_supported(backend: &str) -> bool {
     matches!(backend, "js" | "ts") || build_step_for(backend).is_some()
 }
 
+/// What `astra doctor` has to resolve for a backend.
+///
+/// Derived from [`build_step_for`] rather than restating the backend list, so
+/// the two cannot drift: a backend `astra build` can drive is a backend
+/// `astra doctor` reports on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DoctorProbe {
+    /// The C compiler ladder, with its policy and download rungs.
+    CCompiler,
+    /// The local `rustc` ladder.
+    Rust,
+    /// A toolchain found by environment override, then `PATH`.
+    Path {
+        override_key: &'static str,
+        binary: &'static str,
+        version_args: &'static [&'static str],
+        family: &'static str,
+        install_hint: &'static str,
+    },
+    /// `astra build` invokes no external toolchain for this backend, so there
+    /// is nothing for doctor to resolve.
+    None,
+}
+
+/// The probe doctor runs for `target`, or `None` when the target is not
+/// buildable at all.
+pub(crate) fn doctor_probe_for(target: &str) -> Option<DoctorProbe> {
+    // `js` and `ts` are routed to the bridge before `build_step_for` runs, but
+    // the bridge still needs Node at build time.
+    if target == "js" || target == "ts" {
+        return Some(DoctorProbe::Path {
+            override_key: "ASTRA_NODE",
+            binary: "node",
+            version_args: &["--version"],
+            family: "Node.js",
+            install_hint: "set ASTRA_NODE or install Node.js",
+        });
+    }
+    match build_step_for(target)? {
+        // Plain `--target c` emits translation units and runs nothing, but
+        // `--emit staticlib|cdylib` compiles them, so it reports on the C
+        // compiler the same way `native` does.
+        BuildStep::Emit if target == "c" => Some(DoctorProbe::CCompiler),
+        BuildStep::Emit => Some(DoctorProbe::None),
+        BuildStep::HostC => Some(DoctorProbe::CCompiler),
+        BuildStep::Cargo => Some(DoctorProbe::Rust),
+        BuildStep::Go => Some(DoctorProbe::Path {
+            override_key: "ASTRA_GO",
+            binary: "go",
+            version_args: &["version"],
+            family: "Go",
+            install_hint: "set ASTRA_GO or install Go from https://go.dev/dl/",
+        }),
+        BuildStep::Java => Some(DoctorProbe::Path {
+            override_key: "ASTRA_JAVAC",
+            binary: "javac",
+            version_args: &["-version"],
+            family: "JDK",
+            install_hint: "set ASTRA_JAVAC or install a JDK",
+        }),
+        BuildStep::Wat => Some(DoctorProbe::Path {
+            override_key: "ASTRA_WAT2WASM",
+            binary: "wat2wasm",
+            version_args: &["--version"],
+            family: "wabt",
+            install_hint: "set ASTRA_WAT2WASM or install wabt (https://github.com/WebAssembly/wabt)",
+        }),
+    }
+}
+
 /// Where a generated file lands relative to the output directory.
 ///
 /// Cargo only treats `src/main.rs` as the binary root, and the Rust artifact
@@ -1545,8 +1615,14 @@ fn resolve_toolchain_binary(
     {
         return Ok(value.trim().to_owned());
     }
-    // A shim such as npm's `wat2wasm.cmd` is a valid resolution, but it is not
-    // directly executable, so `toolchain_command` routes it through `cmd.exe`.
+    find_on_path(binary).ok_or_else(missing)
+}
+
+/// Finds `binary` on `PATH`, accepting the forms a shell would accept.
+///
+/// A shim such as npm's `wat2wasm.cmd` is a valid resolution, but it is not
+/// directly executable, so [`toolchain_command`] routes it through `cmd.exe`.
+pub(crate) fn find_on_path(binary: &str) -> Option<String> {
     let extensions: &[&str] = if cfg!(windows) {
         &[".exe", ".cmd", ".bat"]
     } else {
@@ -1557,19 +1633,19 @@ fn resolve_toolchain_binary(
             for extension in extensions {
                 let candidate = dir.join(format!("{binary}{extension}"));
                 if candidate.is_file() {
-                    return Ok(candidate.to_string_lossy().into_owned());
+                    return Some(candidate.to_string_lossy().into_owned());
                 }
             }
         }
     }
-    Err(missing())
+    None
 }
 
 /// Spawns a resolved toolchain binary.
 ///
 /// `.cmd` and `.bat` shims are not executable on their own, so they go through
 /// `cmd.exe` the way a shell would.
-fn toolchain_command(binary: &str) -> Command {
+pub(crate) fn toolchain_command(binary: &str) -> Command {
     let lower = binary.to_ascii_lowercase();
     if lower.ends_with(".cmd") || lower.ends_with(".bat") {
         let mut command = Command::new("cmd");
