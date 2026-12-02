@@ -1,4 +1,4 @@
-//! Output-contract tests for the CLI renderer.
+//! Output-contract tests for the CLI.
 
 use std::fs;
 use std::path::PathBuf;
@@ -89,4 +89,36 @@ fn explain_code_reports_missing_corpus() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("explanations are not bundled"), "{stderr}");
     assert!(stderr.contains("spec-v0.1.md"), "{stderr}");
+}
+
+#[test]
+fn doctor_still_probes_rust_after_the_build_gate_opened() {
+    // `astra build` gained a path for eighteen backends, but `astra doctor`
+    // still probes only c, native and rust. Opening the build gate must not
+    // have disturbed the rust probe.
+    let output = run(&["doctor", "--target", "rust"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "doctor --target rust must pass\nstdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("resolved:"), "{stdout}");
+    assert!(stdout.contains("rustc"), "{stdout}");
+}
+
+#[test]
+fn doctor_refuses_a_target_it_has_no_probe_for() {
+    // The gate must stay honest. `go` builds, but doctor has no probe for it,
+    // so it says so instead of borrowing another target's toolchain or
+    // defaulting to a probe that reports the wrong binary.
+    let output = run(&["doctor", "--target", "go"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("target 'go' is not supported by astra doctor"),
+        "{stderr}"
+    );
 }
