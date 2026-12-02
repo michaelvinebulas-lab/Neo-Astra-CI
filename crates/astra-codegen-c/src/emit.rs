@@ -3356,7 +3356,15 @@ impl<'a> Emitter<'a> {
             ExprKind::Identifier(name) => format!("v_{}", sanitize(name)),
             ExprKind::Member { target, member } => {
                 let t = self.lvalue(target);
-                let f = field_c(member);
+                // A numeric member is a tuple index, which maps to the `_N`
+                // field the tuple typedef declares — same rule as `member_c`.
+                // Using the raw member here emitted `.0` instead of `._0`, so
+                // `pair.0 = v` produced invalid C.
+                let f = if let Ok(index) = member.parse::<usize>() {
+                    format!("_{index}")
+                } else {
+                    field_c(member)
+                };
                 format!("({t}).{f}")
             }
             ExprKind::Index { target, index } => {
@@ -4996,14 +5004,11 @@ impl<'a> Emitter<'a> {
         format!("(NS_Bytes){{ .data = (const uint8_t[]){{ {hex} }}, .len = {len} }}")
     }
 
-    fn tuple_c(&mut self, elements: &[Expr], _e: &Expr) -> String {
-        let ty = self
-            .type_of(&Expr {
-                kind: ExprKind::Tuple(elements.to_vec()),
-                span: astra_core::span::Span::default(),
-            })
-            .cloned()
-            .unwrap_or(Type::Unit);
+    fn tuple_c(&mut self, elements: &[Expr], e: &Expr) -> String {
+        // The real expression, not a synthesized copy: annotations are keyed by
+        // exact span, so a rebuilt `Expr` with a default span can never match its
+        // own type and the tuple always looked unresolved (`NS8025`).
+        let ty = self.type_of(e).cloned().unwrap_or(Type::Unit);
         if !matches!(ty, Type::Tuple(_)) {
             self.tcx.rejects.push(reject(
                 "NS8025",

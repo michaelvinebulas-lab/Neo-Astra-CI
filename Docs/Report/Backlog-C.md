@@ -145,9 +145,31 @@ deliver. They are what make the emitted C actually C.
          the constructor fix above landed.
       *Files:* `crates/astra-codegen-c/src/emit.rs`.
 
-- [ ] **Tuple expressions whose type did not resolve to `Type::Tuple`.**
-      **[verified]** `emit.rs:4534` rejects with `NS8025`.
-      *Files:* `crates/astra-codegen-c/src/emit.rs`.
+- [x] **Tuple expressions whose type did not resolve to `Type::Tuple`.**
+      Closed 2026-12-02. `NS8025` was not a tuple limitation at all:
+      `tuple_c` rebuilt the expression with a default span in order to look its
+      own type up, and `Annotations::type_of` is keyed by **exact span**, so the
+      lookup could never hit and every tuple literal looked unresolved. Passing
+      the real expression through fixed construction, printing, field access,
+      field assignment, parameters, returns, and matching at once.
+      Second bug found by the tests: `pair.0 = v` emitted `(v_pair).0 = v`
+      because the assignment (`lvalue`) path used `field_c` on the numeric member
+      while the read path used `_{index}`. The write path now applies the same
+      tuple-index rule.
+      Covered by seven tests that compile and run the emitted C: construction,
+      printing, field read/write, nesting (`(1, (2, 3))`), a tuple parameter and
+      return type, and `match` destructuring. The literal-sub-pattern gap
+      (`(0, label)`) is a separate pre-existing limitation and is pinned by
+      `tuple_pattern_literal_sub_pattern_is_rejected`.
+      *Files:* `crates/astra-codegen-c/src/emit.rs`, `tests/emit_c.rs`.
+
+      **Known limits that are not this workstream's** (recorded, not fixed):
+      1. The frontend rejects a chained tuple index (`nested.1.1`); use a
+         binding. A grammar change in `astra-core`, not a backend gap.
+      2. A literal sub-pattern inside a tuple pattern is rejected with `NS8042`
+         by the existing pattern matcher.
+      3. Tuples are not iterable in a `for` loop (`NS8021`), consistent with
+         dynamic arrays' nearest behavior.
 
 - [ ] **`Never` as a stored type, and unresolved types.** **[verified]**
       `ty.rs:587` maps `Type::Never` to `void` under `NS8099`; `ty.rs:685`

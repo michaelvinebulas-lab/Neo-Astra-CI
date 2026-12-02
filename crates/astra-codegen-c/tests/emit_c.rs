@@ -4763,3 +4763,157 @@ fn print_renders_aggregates_like_the_javascript_backend() {
 
 
 
+
+
+// ---------------------------------------------------------------------------
+// Tuples (Backlog-C.md I.3)
+//
+// `NS8025` ("tuple type is not available for this tuple expression") was not a
+// tuple limitation at all: `tuple_c` rebuilt the expression with a default span
+// to look its own type up, and annotations are keyed by exact span, so the lookup
+// could never match. Passing the real expression fixes construction, printing,
+// field access, and matching in one line. The cases below pin all of them.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tuple_construction_field_access_and_printing() {
+    let out = compile_and_emit(
+        "module app.tup\n\
+         pub fn main() -> i32 {\n\
+         \x20   let pair = (1, 2)\n\
+         \x20   println(pair)\n\
+         \x20   println(pair.0 + pair.1)\n\
+         \x20   return 0\n\
+         }\n",
+    );
+    assert!(
+        out.contains("typedef struct { int32_t _0; int32_t _1; } NS_Tuple2_i32_i32;"),
+        "missing tuple typedef:\n{out}"
+    );
+    assert!(
+        out.contains("(NS_Tuple2_i32_i32){ 1, 2 }"),
+        "missing tuple construction:\n{out}"
+    );
+    assert_clang_ok(&out);
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&out) else {
+        return;
+    };
+    assert!(ok, "stderr:\n{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["(1, 2)", "3"],
+        "unexpected output:\n{stdout}"
+    );
+}
+
+#[test]
+fn tuple_field_assignment_and_nested_tuples() {
+    let out = compile_and_emit(
+        "module app.tup\n\
+         pub fn main() -> i32 {\n\
+         \x20   let mut pair = (1, 2)\n\
+         \x20   pair.0 = 10\n\
+         \x20   let nested = (1, (2, 3))\n\
+         \x20   let inner = nested.1\n\
+         \x20   println(pair)\n\
+         \x20   println(nested)\n\
+         \x20   println(inner.1)\n\
+         \x20   return 0\n\
+         }\n",
+    );
+    assert!(
+        out.contains("NS_Tuple2_i32_Tuple2_i32_i32"),
+        "nested tuple typedef missing:\n{out}"
+    );
+    assert_clang_ok(&out);
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&out) else {
+        return;
+    };
+    assert!(ok, "stderr:\n{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["(10, 2)", "(1, (2, 3))", "3"],
+        "unexpected output:\n{stdout}"
+    );
+}
+
+#[test]
+fn tuple_as_a_parameter_and_a_return_value() {
+    let out = compile_and_emit(
+        "module app.tup\n\
+         fn swap(pair: (i32, str)) -> (str, i32) {\n\
+         \x20   return (pair.1, pair.0)\n\
+         }\n\
+         pub fn main() -> i32 {\n\
+         \x20   let swapped = swap((7, \"eight\"))\n\
+         \x20   println(swapped)\n\
+         \x20   return 0\n\
+         }\n",
+    );
+    assert!(
+        out.contains("static NS_Tuple2_Str_i32 ns_swap(NS_Tuple2_i32_Str v_pair)"),
+        "tuple parameter or return type missing:\n{out}"
+    );
+    assert_clang_ok(&out);
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&out) else {
+        return;
+    };
+    assert!(ok, "stderr:\n{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["(eight, 7)"],
+        "unexpected output:\n{stdout}"
+    );
+}
+
+#[test]
+fn tuple_match_destructures() {
+    let out = compile_and_emit(
+        "module app.tup\n\
+         fn describe(pair: (i32, str)) -> str {\n\
+         \x20   return match pair {\n\
+         \x20       (_, label) => label\n\
+         \x20   }\n\
+         }\n\
+         pub fn main() -> i32 {\n\
+         \x20   println(describe((0, \"zero\")))\n\
+         \x20   println(describe((5, \"five\")))\n\
+         \x20   return 0\n\
+         }\n",
+    );
+    assert_clang_ok(&out);
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&out) else {
+        return;
+    };
+    assert!(ok, "stderr:\n{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["zero", "five"],
+        "tuple matching should destructure:\n{stdout}"
+    );
+}
+
+
+#[test]
+fn tuple_pattern_literal_sub_pattern_is_rejected() {
+    // A *literal* inside a tuple pattern is a pre-existing backend gap that this
+    // workstream did not close: the tuple structure matches, the literal test
+    // inside it does not (`NS8042`). Pinned so the gap cannot be mistaken for a
+    // tuple regression.
+    let outcome = std::panic::catch_unwind(|| {
+        compile_and_emit(
+            "module app.tup\n\
+             fn describe(pair: (i32, str)) -> str {\n\
+             \x20   return match pair {\n\
+             \x20       (0, label) => label\n\
+             \x20       (_, label) => label\n\
+             \x20   }\n\
+             }\n\
+             pub fn main() -> i32 { return 0 }\n",
+        )
+    });
+    assert!(
+        outcome.is_err(),
+        "a literal tuple sub-pattern should be rejected"
+    );
+}
