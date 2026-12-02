@@ -83,16 +83,32 @@ substring assertions.
       `.c` files (the guard against silently compiling C).
       *Files:* `crates/astra-cli/src/build.rs` **(shared)**.
 
-- [ ] **Stop `backend_for_target` from lying.** **[partially fixed** (`33ebed7`)
-      made `rust` truthful; the rest still overstates**]** `build.rs` maps
-      `go`, `lua`, `ruby`, `java`, `wasm`, `mc` as well, but that function only
-      populates report metadata in `fatal_report`, so a failed build still
-      reports that backend. Either wire each one (Go is the natural next, and
-      `Backlog-C.md`'s owner is not touching it) or restrict the map to
-      backends that actually build.
-      *Files:* `crates/astra-cli/src/build.rs` **(shared)**.
-      **This is a correctness issue, not polish — the build report currently
-      asserts support that does not exist for six backends.**
+- [x] **Stop `backend_for_target` from lying, and wire the backends it
+      claimed.** **Done** (`6b70f86`). The claim here was narrower than the
+      real bug: the failure-report label was cosmetic, but `build.rs` defaulted
+      any target outside a four-item allow-list to the JavaScript backend, so a
+      declared `go` target built JavaScript, exited 0, and reported
+      `backend: "js"`. Replaced the backend chain with a `BuildStep` table
+      (Emit / HostC / Cargo / Go / Java / Wat), defaulted a target's backend
+      to its own name, and rejected a target with no step with `NS8001`.
+      All six backends now build: `go` produces a binary, `java` a `.class`,
+      `wasm` a `.wasm`, `mc` a `.bin`, and `lua`/`ruby` emit source. Also
+      fixed the `.java` filename (it followed the source path while the class
+      follows the module, so javac always rejected it) and `contentBase64`
+      machine-code artifacts, which mc had been silently dropping.
+      *Files:* `crates/astra-cli/src/build.rs` **(shared)**,
+      `crates/astra-compiler-api/src/lib.rs`.
+
+- [ ] **The Node CLI still defaults an unknown backend to `js`.**
+      **[verified]** `orchestrator/packages/cli/src/index.ts:2497` resolves
+      `targetConfig.backend ?? (c|native|ts ? targetName : "js")` — the same
+      silent fallback `build.rs` had — so the TypeScript CLI can still build
+      JavaScript for a target that asked for something else. Its undeclared
+      target gate (`:2484`) also omits `js`, so `astra build --target js`
+      fails as "not declared" while `ts` succeeds. **Not started: it is
+      TypeScript and outside both owners' declared files, so it needs
+      agreement before anyone takes it.**
+      *Files:* `orchestrator/packages/cli/src/index.ts`.
 
 - [ ] **Confirm `astra doctor --target rust` still passes.** **[verified]**
       `main.rs:1319` allows `c | native | `rust``. Rust already works; Go does
@@ -225,10 +241,11 @@ substring assertions.
 
 ## Suggested order
 
-1. ~~IV.1 — wire `astra build --target rust`~~ **Done** (`33ebed7`). Everything
-   below can now be proven with a real `astra build`.
-2. IV.2 — stop `backend_for_target` from reporting support that does not exist.
-   `rust` is now truthful; `go`, `lua`, `ruby`, `java`, `wasm`, `mc` are not.
+1. ~~IV.1 — wire `astra build --target rust`~~ **Done** (`33ebed7`).
+2. ~~IV.2 — wire the remaining targets instead of merely reporting them~~
+   **Done** (`6b70f86`). `go`, `lua`, `ruby`, `java`, `wasm` and `mc` now build
+   through the same table as `rust`, so every target can be demonstrated with a
+   real `astra build` rather than a substring check.
 3. IV.6 — resolve the `rustc`-test contradiction, so we know whether the test
    story is real.
 4. II.2 / I.x — the language gaps, each provable with a real `astra build`.
@@ -236,7 +253,7 @@ substring assertions.
 Do not start IV.7 (foreign crate linking) or any `Task`/`Channel` work before
 step 1 lands — it has landed.
 
-**Next concrete candidate:** IV.2 is a small, self-contained fix in a file I
-already own the Rust side of, and it removes a genuine lie from the build
-report. After that, I.1-class language gaps become worth doing because each can
-now be demonstrated end to end rather than asserted.
+**Next concrete candidate:** IV.6, because it decides whether the Rust test
+story is real, and that claim underwrites every later item in this file. After
+that the workstream I language gaps become worth doing: each can now be
+demonstrated end to end rather than asserted, on any of the nine targets.
