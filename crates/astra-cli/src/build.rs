@@ -65,6 +65,9 @@ enum GeneratedKind {
     Header,
     Host,
     Script,
+    /// A backend-generated package manifest (`Cargo.toml`), written to the root
+    /// of the output directory rather than alongside the sources.
+    Manifest,
 }
 
 struct GeneratedFile {
@@ -217,7 +220,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         })?;
 
     if !project.build.targets.contains_key(&target_name)
-        && !matches!(target_name.as_str(), "c" | "native" | "ts")
+        && !matches!(target_name.as_str(), "c" | "native" | "ts" | "rust")
     {
         return Err(fatal(diag(
             "NS9011",
@@ -237,17 +240,18 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         .clone()
         .unwrap_or_else(|| match target_name.as_str() {
             "c" | "native" | "ts" => target_name.clone(),
+            "rust" => "rust".to_owned(),
             _ => "js".to_owned(),
         });
 
-    if backend != "c" && backend != "native" {
+    if backend != "c" && backend != "native" && backend != "rust" {
         if backend == "js" || backend == "ts" {
             return run_js_ts_bridge(&project, &target_name, &backend, options);
         }
         return Err(fatal(diag(
             "NS8001",
             &format!(
-                "Target '{target_name}' uses backend '{backend}'; native build currently supports 'c', 'native', 'js', and 'ts' backends."
+                "Target '{target_name}' uses backend '{backend}'; native build currently supports 'c', 'native', 'rust', 'js', and 'ts' backends."
             ),
             Some(&display_path(&project.core_path)),
         )));
@@ -273,6 +277,13 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         }
     };
     let library_mode = emit_kind != "executable";
+    if library_mode && backend == "rust" {
+        return Err(fatal(diag(
+            "NS8001",
+            "The Rust backend supports emit kind 'executable' only; library emission is not wired up yet.",
+            Some(&display_path(&project.core_path)),
+        )));
+    }
 
     let entry_value = build_entry(&project).map_err(|diagnostic| fatal(*diagnostic))?;
     let entry_path = project.root.join(&entry_value);
@@ -352,7 +363,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
                 path: entry_key.clone(),
                 text: entry_text.clone(),
             },
-            target: "c".to_owned(),
+            target: compile_target_for(&backend),
             edition: project.edition(),
             mode,
             integer_policy,
@@ -381,6 +392,8 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
                 Some("c-source") => GeneratedKind::Source,
                 Some("c-host-shim") => GeneratedKind::Host,
                 Some("c-script") => GeneratedKind::Script,
+                Some("rust-source") => GeneratedKind::Source,
+                Some("rust-manifest") => GeneratedKind::Manifest,
                 _ => continue,
             };
             files.push(GeneratedFile {
@@ -401,7 +414,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
                     text: text.clone(),
                 })
                 .collect(),
-            target: "c".to_owned(),
+            target: compile_target_for(&backend),
             edition: project.edition(),
             mode,
             integer_policy,
@@ -479,7 +492,19 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
     let mut main_c_path: Option<PathBuf> = None;
     let mut host_c_path: Option<PathBuf> = None;
     for file in &files {
-        let path = out_dir.join(&file.filename);
+        // Cargo only treats `src/main.rs` as the binary root, and the artifact
+        // name is derived from the source path rather than the package name, so
+        // the Rust source is placed explicitly instead of by its file name.
+        let relative = if backend == "rust" {
+            match file.kind {
+                GeneratedKind::Source => PathBuf::from("src").join("main.rs"),
+                GeneratedKind::Manifest => PathBuf::from("Cargo.toml"),
+                _ => PathBuf::from(&file.filename),
+            }
+        } else {
+            PathBuf::from(&file.filename)
+        };
+        let path = out_dir.join(relative);
         if let Some(parent) = path.parent()
             && let Err(error) = fs::create_dir_all(parent)
         {
@@ -492,7 +517,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         if let Err(error) = fs::write(&path, &file.content) {
             return Err(fatal(diag(
                 "NS9014",
-                &format!("Unable to write generated C artifacts: {error}"),
+                &format!("Unable to write generated backend artifacts: {error}"),
                 Some(&display_path(&path.to_string_lossy())),
             )));
         }
@@ -506,6 +531,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             GeneratedKind::Host => host_c_path = Some(path),
             GeneratedKind::Script => scripts.push(path),
             GeneratedKind::Header => header_paths.push(path),
+            GeneratedKind::Manifest => {}
         }
     }
 
@@ -589,6 +615,8 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             ))
         })?;
         exe_path
+    } else if backend == "rust" {
+        build_rust_executable(&project, &out_dir, !options.no_download).map_err(fatal)?
     } else {
         main_c_path.unwrap_or_else(|| out_dir.clone())
     };
@@ -1092,6 +1120,18 @@ fn diag(code: &str, message: &str, path: Option<&str>) -> ReportedDiagnostic {
     crate::reported_json(code, "error", message, None, path, None, None)
 }
 
+/// Target name the compiler API expects for a backend. The typed frontend only
+/// accepts `c` for the C and native paths; `rust` carries its own artifact set
+/// and must be requested explicitly, otherwise a Rust build would silently
+/// produce C.
+fn compile_target_for(backend: &str) -> String {
+    if backend == "rust" {
+        "rust".to_owned()
+    } else {
+        "c".to_owned()
+    }
+}
+
 fn backend_for_target(target: Option<&str>) -> String {
     match target {
         Some("c") | Some("native") => "c".to_owned(),
@@ -1202,6 +1242,128 @@ fn run_compiler(compiler: &HostCompiler, args: &[String], cwd: &Path) -> Result<
     } else {
         stderr
     })
+}
+
+/// Reads `name` from the `[package]` section of a generated Cargo manifest.
+///
+/// The binary is named after the package, not after the source file, so the
+/// manifest is the only reliable place to learn what `cargo` will produce.
+fn cargo_package_name(manifest: &Path) -> Option<String> {
+    let text = fs::read_to_string(manifest).ok()?;
+    let mut in_package = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        let mut parts = line.splitn(2, '=');
+        let key = parts.next().unwrap_or_default().trim();
+        let value = parts.next().unwrap_or_default().trim();
+        if key == "name" && !value.is_empty() {
+            return Some(value.trim_matches('"').to_owned());
+        }
+    }
+    None
+}
+
+/// Builds the generated Cargo project with the resolved Rust toolchain and
+/// returns the path to the binary it produced.
+///
+/// Rust is resolved through the same ladder `astra doctor --target rust` uses
+/// (`ASTRA_RUSTC`, a pinned `rustup` toolchain, then `rustc` on PATH). There is
+/// no download rung for Rust, so the offline path is the normal path.
+fn build_rust_executable(
+    project: &ProjectManifests,
+    out_dir: &Path,
+    allow_download: bool,
+) -> Result<PathBuf, ReportedDiagnostic> {
+    let manifest_path = out_dir.join("Cargo.toml");
+    if !manifest_path.exists() {
+        return Err(diag(
+            "NS8002",
+            "Compiler did not produce a Cargo manifest for Rust compilation.",
+            Some(&display_path(&out_dir.to_string_lossy())),
+        ));
+    }
+    let source_path = out_dir.join("src").join("main.rs");
+    if !source_path.exists() {
+        return Err(diag(
+            "NS8002",
+            "Compiler did not produce Rust source for Rust compilation.",
+            Some(&display_path(&out_dir.to_string_lossy())),
+        ));
+    }
+
+    let rustc_override = env::var("ASTRA_RUSTC").ok();
+    let resolution = astra_toolchain::rust::doctor_rust(
+        &astra_toolchain::doctor::SystemProbe,
+        rustc_override.as_deref(),
+        None,
+    );
+    if resolution.winner.is_none() {
+        return Err(diag(
+            "NS8006",
+            resolution
+                .error
+                .as_deref()
+                .unwrap_or("no usable rustc found; set ASTRA_RUSTC or install rustc"),
+            Some(&display_path(&project.core_path)),
+        ));
+    }
+
+    let cargo = env::var("ASTRA_CARGO")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "cargo".to_owned());
+    let mut command = Command::new(&cargo);
+    command.args(["build", "--release"]).current_dir(out_dir);
+    // Pin the target directory so an inherited CARGO_TARGET_DIR cannot move the
+    // binary out from under the lookup below, and so a nested build never writes
+    // into the workspace's own target directory.
+    command.env("CARGO_TARGET_DIR", out_dir.join("target"));
+    if !allow_download {
+        command.arg("--offline");
+    }
+    let output = command.output().map_err(|error| {
+        diag(
+            "NS8006",
+            &format!("Unable to run '{cargo}': {error}"),
+            Some(&display_path(&out_dir.to_string_lossy())),
+        )
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(diag(
+            "NS9015",
+            &format!("Rust compilation failed with {cargo}:\n{stderr}"),
+            Some(&display_path(&out_dir.to_string_lossy())),
+        ));
+    }
+
+    let package = cargo_package_name(&manifest_path).unwrap_or_else(|| "astra".to_owned());
+    let binary = out_dir
+        .join("target")
+        .join("release")
+        .join(if cfg!(windows) {
+            format!("{package}.exe")
+        } else {
+            package
+        });
+    if !binary.exists() {
+        return Err(diag(
+            "NS8002",
+            &format!(
+                "'{cargo}' reported success but '{}' was not produced.",
+                binary.display()
+            ),
+            Some(&display_path(&out_dir.to_string_lossy())),
+        ));
+    }
+    Ok(binary)
 }
 
 fn find_node_executable() -> Option<PathBuf> {
