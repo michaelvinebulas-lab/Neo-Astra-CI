@@ -2,29 +2,24 @@
 
 ## Supported versions
 
-We ship security fixes for the current `1.2.x` release line. If you're on an older release, we may ask you to upgrade before we consider backporting a fix.
+Security fixes are provided for the current `1.3.x` release line. If you’re using an older version, we may ask you to upgrade before considering a fix for it.
 
-## Reporting a vulnerability
+## Report a vulnerability
 
-Please don't open a public issue for a vulnerability that hasn't been fixed yet.
+Please don’t report an unresolved vulnerability in a public issue. Use the repository’s private security advisory process:
 
-Instead, use the repository's private security advisory flow:
+1. Open the repository’s **Security** tab.
+2. Select **Report a vulnerability**.
+3. Include the affected version and host, a minimal reproduction, and the issue’s potential impact.
 
-1. Open the **Security** tab on the public repository.
-2. Choose **Report a vulnerability**.
-3. Tell us the affected version and host, give us a minimal reproduction and describe the impact.
+If you can’t access the advisory process, contact the repository owner through the GitHub profile linked from the repository before sharing details publicly.
 
-If the advisory flow isn't available for some reason, reach out to the repository owner through the GitHub profile linked from the repository. Please do that before disclosing anything publicly.
+## What happens next
 
-## What to expect
+We’ll acknowledge your report and investigate it. We’ll let you know whether we’ve confirmed the issue. If we have, we’ll coordinate a fix and release with you. You’ll be credited in the release notes unless you prefer to remain anonymous.
 
-- We'll acknowledge your report.
-- We'll confirm it, or tell you why we're rejecting it.
-- If we accept it, we'll work with you on a coordinated fix and release.
-- We'll credit you in the release notes, unless you'd rather stay anonymous.
+## What’s in scope
 
-## Scope notes
-
-- The compiler runs on untrusted source code, so a panic, hang, or parser crash on malformed input is a bug and we'd like to hear about it.
-- Release archives come with SHA-256 sidecar files. If a checksum doesn't match, the download is most likely corrupt. On its own, a mismatch doesn't prove someone swapped the file with something malicious.
-- A missing feature isn't a security issue. The exception is a feature that's advertised as working but quietly falls back to unsafe behavior.
+- The compiler processes untrusted source code. Please report panics, hangs, or parser crashes caused by malformed input.
+- Release archives include SHA-256 checksum files. A mismatch usually means the download is corrupt; it does not, by itself, show that someone replaced the file maliciously.
+- A missing feature is not a security issue. However, a feature advertised as working that silently falls back to unsafe behavior may be.
