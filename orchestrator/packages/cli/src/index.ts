@@ -2485,7 +2485,8 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
       !isRecord(targets[targetName]) &&
       targetName !== "c" &&
       targetName !== "native" &&
-      targetName !== "ts"
+      targetName !== "ts" &&
+      targetName !== "js"
     ) {
       throw new CliError(
         "NS9011",
@@ -2494,11 +2495,11 @@ async function runBuild(args: readonly string[], cwd: string): Promise<number> {
       );
     }
 
-    const backend =
-      targetConfig["backend"] ??
-      (targetName === "c" || targetName === "native" || targetName === "ts"
-        ? targetName
-        : "js");
+    // Default the backend to the target's own name, exactly as `build.rs` does
+    // since 6b70f86. Never fall back to "js": that built JavaScript for a target
+    // that asked for something else and reported success. An unsupported name
+    // is rejected by the gate below, which names the backends that exist.
+    const backend = targetConfig["backend"] ?? targetName;
     if (
       backend !== "js" &&
       backend !== "ts" &&

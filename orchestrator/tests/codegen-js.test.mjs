@@ -1760,6 +1760,107 @@ test("astra build writes C translation unit and host shim with --target c", () =
   }
 });
 
+test("astra build rejects an unsupported backend instead of falling back to js", () => {
+  const project = mkdtempSync(join(tmpdir(), "astra-build-backend-fallback-"));
+  try {
+    mkdirSync(join(project, "src"), { recursive: true });
+    writeFileSync(
+      join(project, "core.json"),
+      JSON.stringify(
+      {
+        "package": {
+          "name": "demo",
+          "version": "1.0.0",
+          "edition": "2026",
+          "license": "MIT"
+        }
+      },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    writeFileSync(
+      join(project, "build.json"),
+      JSON.stringify(
+      {
+        "build": {
+          "defaultTarget": "web",
+          "defaultMode": "core"
+        },
+        "nova": {
+          "entry": "src/main.ns"
+        },
+        "targets": {
+          "web": {
+            "backend": "go",
+            "module": "esm",
+            "mode": "core",
+            "outDir": "dist/web"
+          }
+        },
+        "math": {
+          "integers": "wrapping"
+        }
+      },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    writeFileSync(
+      join(project, "src", "main.ns"),
+      [
+        "module demo.main",
+        "",
+        "pub fn main() -> i32 {",
+        '    println("hello")',
+        "    return 0",
+        "}",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // A target whose backend has no build step must fail loudly. It used to
+    // fall back to "js", build JavaScript, exit 0, and report backend: "js" -
+    // the same silent fallback build.rs had before 6b70f86.
+    const unsupported = spawnSync(
+      process.execPath,
+      [cli, "build", project, "--compiler", binary, "--target", "web"],
+      { cwd: root, encoding: "utf8" },
+    );
+    const unsupportedOutput = unsupported.stdout + unsupported.stderr;
+    assert.notEqual(unsupported.status, 0, unsupportedOutput);
+    assert.match(unsupportedOutput, /NS8001/);
+    assert.match(
+      unsupportedOutput,
+      /supports 'js', 'ts', 'c', and 'native' backends/,
+    );
+    assert.ok(
+      !existsSync(join(project, "dist", "web")),
+      "an unsupported backend must not write any artifact",
+    );
+
+    // `js` is a built-in target, so it must not be refused as undeclared. The
+    // gate allowed c, native and ts but omitted js, so --target js failed with
+    // "not declared in the manifest" while --target ts succeeded.
+    const jsTarget = spawnSync(
+      process.execPath,
+      [cli, "build", project, "--compiler", binary, "--target", "js"],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(jsTarget.status, 0, jsTarget.stderr);
+    assert.ok(
+      existsSync(join(project, "dist", "js")),
+      "expected --target js to build",
+    );
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test("astra build --target native links and runs a hosted binary", (t) => {
   if (hostedCCompiler() === null) {
     t.skip("no C compiler with hosted libc headers");
