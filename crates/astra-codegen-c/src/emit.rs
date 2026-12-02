@@ -2647,6 +2647,9 @@ impl<'a> Emitter<'a> {
                     "NS8021",
                     "for-loop iteration is only supported over arrays, maps, and bytes in the C backend first slice",
                 ));
+                // Narrowed meaning: this code now covers only the for-loop
+                // scrutinee restriction. Every other restriction that used to
+                // share this code has its own code (see spec-v0.1.md 14.8).
                 return;
             }
         };
@@ -3635,7 +3638,7 @@ impl<'a> Emitter<'a> {
             _ => {
                 self.tcx.rejects.push(reject(
                     "NS8017",
-                    "calling this callee is not supported by the C backend first slice",
+                    "this callee cannot be called by the C backend: it is not a local function, a builtin, a method, or an imported function call (a function *value* is NS8036)",
                 ));
                 "(NS_Unit){0}".into()
             }

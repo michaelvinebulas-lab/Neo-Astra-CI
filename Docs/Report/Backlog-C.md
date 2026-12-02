@@ -107,6 +107,10 @@ deliver. They are what make the emitted C actually C.
       message text is vague ("does not support this callee") and should say so.
       Action: rewrite the message, then decide whether to implement the
       subset (direct `fn`-typed parameters) or keep rejecting.
+      **Message rewritten** in the same pass as the code split. `NS8021`'s
+      message now documents that it covers only the for-loop scrutinee
+      restriction, and `NS8017`'s message names what *is* callable and points
+      at `NS8036` for function values. Both now match their narrowed meanings.
       *Files:* `crates/astra-codegen-c/src/{emit,ty}.rs`.
 
 - [ ] **Undeclared enum/struct in member access (`NS8020`).** **[verified]**
