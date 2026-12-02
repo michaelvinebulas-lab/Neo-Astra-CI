@@ -104,16 +104,21 @@ substring assertions.
       *Files:* `crates/astra-cli/src/build.rs` **(shared)**,
       `crates/astra-compiler-api/src/lib.rs`.
 
-- [ ] **IV.3 — The Node CLI still defaults an unknown backend to `js`.**
-      **[verified]** `orchestrator/packages/cli/src/index.ts:2497` resolves
-      `targetConfig.backend ?? (c|native|ts ? targetName : "js")` — the same
-      silent fallback `build.rs` had — so the TypeScript CLI can still build
-      JavaScript for a target that asked for something else. Its undeclared
-      target gate (`:2484`) also omits `js`, so `astra build --target js`
-      fails as "not declared" while `ts` succeeds. **Not started: it is
-      TypeScript and outside both owners' declared files, so it needs
-      agreement before anyone takes it.**
-      *Files:* `orchestrator/packages/cli/src/index.ts`.
+- [x] **IV.3 — The Node CLI still defaults an unknown backend to `js`.**
+      **Done** (`774c66e`). Both halves fixed. `:2497` now defaults a target's
+      backend to its own name instead of `"js"`, so a target with no build step
+      is rejected by the existing `NS8001` gate — which already names the four
+      backends the Node CLI supports — instead of silently building JavaScript
+      and exiting 0. `:2484` now admits `js` to the built-in allow-list
+      alongside `c`, `native` and `ts`, so `astra build --target js` no longer
+      fails as "not declared" while `--target ts` succeeds.
+      Before touching it I checked that nothing depended on the fallback: all
+      55 target entries across the 48 `build.json` files carry an explicit
+      `backend`. Proven by real runs — `backend: "go"` fails `NS8001` and writes
+      no artifact, `--target js` builds, and an undeclared `--target go` still
+      fails `NS9011`.
+      *Files:* `orchestrator/packages/cli/src/index.ts`,
+      `orchestrator/tests/codegen-js.test.mjs`.
 
 - [ ] **IV.4 — Confirm `astra doctor --target rust` still passes.** **[verified]**
       `main.rs:1319` allows `c | native | `rust``. Rust already works; Go does
@@ -261,15 +266,16 @@ substring assertions.
 3. ~~IV.6 — resolve the `rustc`-test contradiction~~ **Done** (`5506ee1`).
    Neither report was stale: all six Rust test files invoke a real toolchain,
    and 20 of 33 tests build for real.
-4. IV.3 — make the Node CLI match what `build.rs` now does, so it stops
-   silently building JavaScript for a target that asked for something else.
+4. ~~IV.3 — make the Node CLI match what `build.rs` now does~~ **Done**
+   (`774c66e`). The same silent-fallback bug IV.2 fixed, living in the other
+   CLI.
 5. I.1–I.13 and II.2 — the language gaps, each provable with a real
    `astra build`.
 
 Do not start IV.10 (foreign crate linking) or I.4 (`Task`/`Channel`) before
 step 1 lands — it has landed.
 
-**Next concrete candidate:** IV.3, because it is the same silent-fallback bug
-IV.2 just fixed, living in the other CLI. After that the workstream I language
-gaps become worth doing: each can now be demonstrated end to end rather than
-asserted, on any of the nine targets.
+**Next concrete candidate:** the workstream I language gaps. Every one of them
+can now be demonstrated end to end rather than asserted, on any of the nine
+targets. I.4 (`Task`/`Channel`) is the largest single item and should come
+last; the rest can be taken in any order.
