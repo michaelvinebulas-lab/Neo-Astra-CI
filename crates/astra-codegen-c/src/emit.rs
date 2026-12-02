@@ -2637,9 +2637,11 @@ impl<'a> Emitter<'a> {
             Array,
             Map,
             Bytes,
+            Fixed,
         }
         let (elem_ty, kind) = match &iter_ty {
             Type::Array(t) | Type::Slice(t) => ((**t).clone(), IterKind::Array),
+            Type::FixedArray(t, _) => ((**t).clone(), IterKind::Fixed),
             Type::Map(k, _) => ((**k).clone(), IterKind::Map),
             Type::Bytes => (Type::U8, IterKind::Bytes),
             _ => {
@@ -2656,6 +2658,11 @@ impl<'a> Emitter<'a> {
         self.pre.clear();
         let iter = self.expr(iterable);
         self.flush_pre();
+        // Captured before `iter_ty` is moved into `record_local`.
+        let fixed_len = match &iter_ty {
+            Type::FixedArray(_, n) => Some(*n),
+            _ => None,
+        };
         let iter_var = self.fresh_id("it");
         let iter_c_ty = self.tcx.c_type(&iter_ty);
         let _ = writeln!(self.out, "    {iter_c_ty} {iter_var} = {iter};");
@@ -2666,11 +2673,21 @@ impl<'a> Emitter<'a> {
         self.record_local(iter_var.clone(), iter_ty, first, slots);
         let elem_c = self.tcx.c_type(&elem_ty);
         let idx = self.fresh_id("i");
-        let _ = writeln!(
-            self.out,
-            "    for (size_t {idx} = 0; {idx} < ({iter_var}).len; ++{idx}) {{"
-        );
+        // A fixed-size array carries no length field: its bound is the declared
+        // length. The runtime containers keep the `.len` probe.
+        let bound = match (fixed_len, &kind) {
+            (Some(n), IterKind::Fixed) => format!("(size_t)({n})"),
+            _ => format!("({iter_var}).len"),
+        };
+        let _ = writeln!(self.out, "    for (size_t {idx} = 0; {idx} < {bound}; ++{idx}) {{");
         match kind {
+            IterKind::Fixed => {
+                let _ = writeln!(
+                    self.out,
+                    "        {elem_c} v_{} = ({iter_var})._0[{idx}];",
+                    sanitize(binding)
+                );
+            }
             IterKind::Map => {
                 let _ = writeln!(
                     self.out,
@@ -3309,6 +3326,9 @@ impl<'a> Emitter<'a> {
                 let elem_ty = self.elem_type_of(target);
                 let t = self.expr(target);
                 let i = self.expr(index);
+                if let Some(Type::FixedArray(_, _)) = self.type_of(target).cloned() {
+                    return format!("({t})._0[{i}]");
+                }
                 let elem_c = self.tcx.c_type(&elem_ty);
                 format!("(*({elem_c}*)astra_array_index(&({t}), {i}, sizeof({elem_c})))")
             }
@@ -3324,7 +3344,9 @@ impl<'a> Emitter<'a> {
 
     fn elem_type_of(&self, arr: &Expr) -> Type {
         match self.type_of(arr) {
-            Some(Type::Array(t)) | Some(Type::Slice(t)) => (**t).clone(),
+            Some(Type::Array(t)) | Some(Type::Slice(t)) | Some(Type::FixedArray(t, _)) => {
+                (**t).clone()
+            }
             _ => Type::I32,
         }
     }
@@ -3967,6 +3989,8 @@ impl<'a> Emitter<'a> {
                 let r = self.expr(receiver);
                 format!("({r}).len")
             }
+            // A fixed-size array's length is a compile-time constant.
+            (Some(Type::FixedArray(_, n)), "len") => format!("(size_t)({n})"),
             (Some(Type::Array(_) | Type::Slice(_)), "push") => {
                 let r = self.expr(receiver);
                 let elem_ty = self.elem_type_of(receiver);
@@ -4409,6 +4433,12 @@ impl<'a> Emitter<'a> {
             );
             return format!("(*({val_c}*){ptr})");
         }
+        // A fixed-size array indexes its inline member directly: no bounds
+        // check, no runtime call, matching `ptr`/struct field access in this
+        // backend. Out-of-range is undefined behaviour, as in C.
+        if matches!(tt, Some(Type::FixedArray(_, _))) {
+            return format!("({t})._0[{i}]");
+        }
         let elem_ty = self.elem_type_of(target);
         let elem_c = self.tcx.c_type(&elem_ty);
         format!("(*({elem_c}*)astra_array_index(&({t}), {i}, sizeof({elem_c})))")
@@ -4462,7 +4492,28 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn array_literal_c(&mut self, elements: &[Expr], _e: &Expr) -> String {
+    fn array_literal_c(&mut self, elements: &[Expr], e: &Expr) -> String {
+        // A fixed-size array literal lowers to a compound literal of the
+        // one-field struct the type mapping generates, so it stays a value and
+        // needs no runtime allocation. The checker already rejected a length
+        // mismatch against the declared type (`NS4001`); when the literal
+        // defines the type, `elements.len()` *is* the declared length.
+        if let Some(Type::FixedArray(inner, n)) = self.type_of(e).cloned() {
+            if elements.len() != n {
+                self.tcx.rejects.push(reject(
+                    "NS4001",
+                    format!(
+                        "fixed array expects {n} element(s), but {} were provided",
+                        elements.len()
+                    ),
+                ));
+                return "(NS_Unit){0}".into();
+            }
+            let vals: Vec<String> = elements.iter().map(|el| self.materialize(el)).collect();
+            let ty = Type::FixedArray(inner, n);
+            let ty_c = self.tcx.c_type(&ty);
+            return format!("({ty_c}){{ ._0 = {{ {} }} }}", vals.join(", "));
+        }
         let elem_ty = elements
             .first()
             .and_then(|el| self.type_of(el).cloned())

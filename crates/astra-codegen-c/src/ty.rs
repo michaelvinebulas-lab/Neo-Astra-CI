@@ -610,13 +610,41 @@ impl TyCtxt {
                 name
             }
             Type::Array(_) | Type::Slice(_) => "NS_Array".into(),
-            Type::FixedArray(_, _) => {
-                self.rejects.push(Reject {
-                    code: "NS8022",
-                    message: "fixed-size arrays are not supported by the C backend first slice"
-                        .into(),
-                });
-                "NS_Array".into()
+            Type::FixedArray(inner, n) => {
+                // GC rooting first: a fixed-size array is a value type whose
+                // members are inline, so the collector reaches them only through
+                // a shape. There is no `FixedArray` shape arm, so an element type
+                // that shapes to something other than LEAF would be stored
+                // untraced. That is a use-after-free, not a nicety, so reject it
+                // instead of emitting the type. See Backlog-C.md I.1 follow-up.
+                if self.shape_ref(inner) != "&NS_SHAPE_LEAF" {
+                    self.rejects.push(Reject {
+                        code: "NS8022",
+                        message: format!(
+                            "a fixed-size array of '{}' is not supported by the C backend first slice: its element type carries managed references and has no GC shape",
+                            self.ident(inner)
+                        ),
+                    });
+                    return "NS_Array".into();
+                }
+                // C has no zero-length array in standard C17.
+                if *n == 0 {
+                    self.rejects.push(Reject {
+                        code: "NS8051",
+                        message: "a fixed-size array of length zero is not supported by the C backend"
+                            .into(),
+                    });
+                    return "NS_Array".into();
+                }
+                // A one-field struct, not a bare array typedef: C arrays are not
+                // assignable and decay to pointers when passed by value, both of
+                // which would break value semantics. Struct assignment copies the
+                // array member, so `a = b`, argument passing, and return values all
+                // behave the way the language contract requires.
+                let value = self.c_type(inner);
+                let name = format!("NS_{}", self.ident(ty));
+                self.ensure(&name, format!("typedef struct {{ {value} _0[{n}]; }} {name};"));
+                name
             }
             Type::Map(_, _) => "NS_Map".into(),
             Type::Tuple(elements) => {

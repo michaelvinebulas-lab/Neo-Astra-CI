@@ -4411,3 +4411,217 @@ pub fn main() -> i32 {
     assert!(out.contains("<="), "{out}");
     assert_clang_ok(&out);
 }
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Fixed-size arrays (`[T; N]`, Backlog-C.md I.1)
+//
+// `[T; N]` only becomes `Type::FixedArray` when a declared type is in play: the
+// checker leaves an unannotated literal as a dynamic `[T]`. So every case below
+// annotates, exactly as the language requires.
+//
+// A fixed-size array lowers to a one-field struct (`typedef struct { T _0[N]; }`)
+// rather than a bare C array typedef: C arrays are not assignable and decay to
+// pointers when passed by value, both of which would break value semantics.
+// Struct assignment copies the array member, so `a = b`, argument passing, and
+// returns behave the way the language contract requires. Element types that
+// carry managed references have no GC shape and are rejected with NS8022, since
+// an untraced inline pointer slot would be a use-after-free.
+// ---------------------------------------------------------------------------
+
+/// Emits an error code for one module (the single-module path).
+fn compile_error_code(source: &str, mode: Mode) -> String {
+    let module = parse(source).expect("parse failed");
+    let resolved = resolve_module(&module).expect("resolve failed");
+    let checked =
+        check_resolved(&module, &resolved, CheckOptions::new(mode)).expect("type check failed");
+    let c_module = CModule {
+        name: checked.module.name.clone(),
+        ast: module,
+        hir: checked.module,
+        annotations: checked.annotations,
+        manual_memory_scopes: checked.manual_memory_scopes,
+        integer_policy: IntegerPolicy::Wrapping,
+    };
+    generate(&c_module)
+        .expect_err("generation should be rejected")
+        .code
+}
+
+#[test]
+fn fixed_array_literal_lowers_to_a_compound_literal() {
+    let out = compile_and_emit(
+        "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let nums: [i32; 4] = [1, 2, 3, 4]\n\
+         \x20   return nums[0]\n\
+         }\n",
+    );
+    assert!(
+        out.contains("typedef struct { int32_t _0[4]; } NS_FixedArray_i32_4;"),
+        "missing fixed-array typedef:\n{out}"
+    );
+    assert!(
+        out.contains("(NS_FixedArray_i32_4){ ._0 = { 1, 2, 3, 4 } }"),
+        "missing compound literal:\n{out}"
+    );
+    assert_clang_ok(&out);
+}
+
+#[test]
+fn fixed_array_index_and_len_lower_directly() {
+    let out = compile_and_emit(
+        "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let nums: [i32; 4] = [1, 2, 3, 4]\n\
+         \x20   let n: usize = nums.len()\n\
+         \x20   return nums[2] + 1\n\
+         }\n",
+    );
+    assert!(
+        out.contains("(v_nums)._0[2]"),
+        "indexing should hit the inline member:\n{out}"
+    );
+    assert!(
+        out.contains("(size_t)(4)"),
+        "len should be the compile-time constant:\n{out}"
+    );
+    assert_clang_ok(&out);
+}
+
+#[test]
+fn fixed_array_assignment_copies_the_value() {
+    let out = compile_and_emit(
+        "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let mut a: [i32; 2] = [1, 2]\n\
+         \x20   let b: [i32; 2] = [7, 8]\n\
+         \x20   a = b\n\
+         \x20   return a[1]\n\
+         }\n",
+    );
+    assert!(
+        out.contains("NS_FixedArray_i32_2"),
+        "missing fixed-array type:\n{out}"
+    );
+    assert!(
+        out.contains("v_a = v_b"),
+        "assignment should be a plain struct assignment:\n{out}"
+    );
+    assert_clang_ok(&out);
+}
+
+#[test]
+fn fixed_array_loop_uses_the_declared_length() {
+    let out = compile_and_emit(
+        "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let nums: [i32; 3] = [1, 2, 3]\n\
+         \x20   let mut total = 0\n\
+         \x20   for value in nums {\n\
+         \x20       total = total + value\n\
+         \x20   }\n\
+         \x20   return total\n\
+         }\n",
+    );
+    assert!(
+        out.contains("for (size_t __i"),
+        "loop should use a fresh index:\n{out}"
+    );
+    assert!(
+        out.contains("< (size_t)(3);"),
+        "loop bound should be the declared length:\n{out}"
+    );
+    assert!(
+        out.contains("(__it"),
+        "element access should be a direct index on the inline member:\n{out}"
+    );
+    assert_clang_ok(&out);
+}
+
+#[test]
+fn fixed_array_works_as_a_struct_field_and_a_parameter() {
+    let out = compile_and_emit(
+        "module app.fixed\n\
+         struct Grid {\n\
+         \x20   cells: [i32; 4]\n\
+         }\n\
+         fn row_sum(cells: [i32; 4]) -> i32 {\n\
+         \x20   let mut total = 0\n\
+         \x20   for value in cells {\n\
+         \x20       total = total + value\n\
+         \x20   }\n\
+         \x20   return total\n\
+         }\n\
+         pub fn main() -> i32 {\n\
+         \x20   let grid = Grid { cells: [1, 2, 3, 4] }\n\
+         \x20   return row_sum(grid.cells)\n\
+         }\n",
+    );
+    assert!(
+        out.contains("NS_FixedArray_i32_4 cells;"),
+        "the struct field should use the fixed-array type:\n{out}"
+    );
+    assert!(
+        out.contains("static int32_t ns_row_sum(NS_FixedArray_i32_4 v_cells)"),
+        "a fixed array should pass by value:\n{out}"
+    );
+    assert_clang_ok(&out);
+}
+
+#[test]
+fn fixed_array_of_a_managed_element_type_is_rejected() {
+    // No GC shape traces the inline members, so a `str` element would be an
+    // untraced pointer slot: reject rather than emit a use-after-free.
+    let code = compile_error_code(
+        "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let names: [str; 2] = [\"a\", \"b\"]\n\
+         \x20   return 0\n\
+         }\n",
+        Mode::Core,
+    );
+    assert_eq!(code, "NS8022", "expected NS8022, got {code}");
+}
+
+#[test]
+fn fixed_array_of_length_zero_is_rejected() {
+    let code = compile_error_code(
+        "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let empty: [i32; 0] = []\n\
+         \x20   return 0\n\
+         }\n",
+        Mode::Core,
+    );
+    assert_eq!(code, "NS8051", "expected NS8051, got {code}");
+}
+
+#[test]
+fn fixed_array_hello_world_runs() {
+    // The full round trip: emit, compile with the host C compiler, run, compare.
+    let src = "module app.fixed\n\
+         pub fn main() -> i32 {\n\
+         \x20   let mut nums: [i32; 4] = [1, 2, 3, 4]\n\
+         \x20   nums[1] = 20\n\
+         \x20   let mut total = 0\n\
+         \x20   for value in nums {\n\
+         \x20       total = total + value\n\
+         \x20   }\n\
+         \x20   let n: usize = nums.len()\n\
+         \x20   println(nums[0])\n\
+         \x20   println(n)\n\
+         \x20   println(total)\n\
+         \x20   return 0\n\
+         }\n";
+    let c_source = compile_and_emit(src);
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&c_source) else {
+        return;
+    };
+    assert!(ok, "execution failed:\nstderr:\n{stderr}\nsource:\n{c_source}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec!["1", "4", "28"],
+        "unexpected output:\n{stdout}"
+    );
+}

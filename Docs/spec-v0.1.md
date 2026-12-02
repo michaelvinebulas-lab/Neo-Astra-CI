@@ -2069,7 +2069,8 @@ The generic instantiation export diagnostics (§11.5) are:
 | `NS8019` | Imports are not supported by the C backend **standalone** (single-module) path, which emits one self-contained module. Multi-error functions are `NS8032`, multi-error script exports `NS8033`, cross-module values `NS8034`, default-import calls `NS8035` |
 | `NS8020` | C member error: undeclared enum, argument-less enum variant, or missing struct field |
 | `NS8021` | C `for`-loop iteration is limited to arrays, maps, and bytes in the first slice. Every other `NS8021` meaning was split out (see `NS8037`-`NS8049`) |
-| `NS8022` | Fixed-size arrays are not supported by the C backend first slice |
+| `NS8022` | A fixed-size array of a GC-managed element type is not supported by the C backend first slice |
+| `NS8051` | A fixed-size array of length zero is not supported by the C backend |
 | `NS8024` | Printing this value type is not supported by the C backend first slice |
 | `NS8025` | The tuple type is unavailable for this tuple expression in the C backend |
 | `NS8032` | A function declares more than one error type, unsupported by the C backend first slice |

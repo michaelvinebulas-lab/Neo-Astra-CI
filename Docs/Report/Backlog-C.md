@@ -69,10 +69,27 @@ editing. Do not decide unilaterally which side gets it.
 These are things the language contract promises and the C backend does not
 deliver. They are what make the emitted C actually C.
 
-- [ ] **Fixed-size arrays `[T; N]`.** **[verified]** `ty.rs:615` rejects
-      `Type::FixedArray` with `NS8022` and falls back to `NS_Array`. Arrays are
-      foundational to C; this is the highest-value core gap.
-      *Files:* `crates/astra-codegen-c/src/ty.rs`, `src/emit.rs`.
+- [x] **Fixed-size arrays `[T; N]`.** Implemented 2026-12-02. `ty.rs` now maps
+      `Type::FixedArray(t, n)` to `typedef struct { <t> _0[n]; } NS_FixedArray_<t>_<n>;`
+      — a one-field struct, not a bare array typedef, because C arrays are not
+      assignable and decay to pointers when passed by value, both of which break
+      value semantics. Struct assignment copies the array member, so `a = b`,
+      argument passing, and returns are correct.
+      Emitter coverage: compound literals (`(NS_FixedArray_i32_4){ ._0 = { ... } }`),
+      direct element indexing (`(v_nums)._0[i]`) for read and assignment, `len`
+      as the compile-time constant, and `for` iteration with the declared length
+      as the bound. Works as a struct field and as a by-value parameter.
+      Two remaining restrictions, each with its own code:
+      - `NS8022` (narrowed) — a GC-managed element type, because there is no
+        `FixedArray` shape arm and an untraced inline pointer slot would be a
+        use-after-free. **Follow-up:** add the `shape_ref` arm so `[str; N]`
+        and nested managed elements work.
+      - `NS8051` (new) — length zero, which C17 forbids.
+      Verified by `cargo test -p astra-codegen-c`: 158 passed, 0 failed,
+      including `fixed_array_hello_world_runs`, which compiles the emitted C with
+      the host compiler and runs it.
+      *Files:* `crates/astra-codegen-c/src/{ty,emit}.rs`,
+      `tests/emit_c.rs`, `Docs/error-code-ledger.md`, `Docs/spec-v0.1.md`.
 
 - [ ] **Print arbitrary value types.** **[verified]** `emit.rs:4365` rejects
       any `println` argument that is not a primitive with `NS8024`. You cannot
