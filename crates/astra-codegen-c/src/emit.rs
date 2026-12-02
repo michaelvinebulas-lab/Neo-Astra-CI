@@ -24,7 +24,7 @@ use astra_core::hir::ImportKind;
 use astra_core::types::Type;
 
 use crate::runtime::RUNTIME_HEADER;
-use crate::ty::{Annotations, Reject, TyCtxt, TypeEnv, path_to_type, sanitize, to_type};
+use crate::ty::{Annotations, DeclShape, Reject, TyCtxt, TypeEnv, path_to_type, sanitize, to_type};
 use crate::{BackendError, CModule, GeneratedC, IntegerPolicy};
 
 pub(crate) const C_KEYWORDS: &[&str] = &[
@@ -86,6 +86,31 @@ fn field_c(name: &str) -> String {
 }
 
 /// A backend rejection surfaced from the emitter.
+/// The runtime printer suffix for a scalar type, or `None` for a type that
+/// needs the generated renderer.
+fn scalar_suffix(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::I8 => Some("i8"),
+        Type::I16 => Some("i16"),
+        Type::I32 => Some("i32"),
+        Type::I64 => Some("i64"),
+        Type::U8 => Some("u8"),
+        Type::U16 => Some("u16"),
+        Type::U32 => Some("u32"),
+        Type::U64 => Some("u64"),
+        Type::Usize => Some("usize"),
+        Type::Isize => Some("isize"),
+        Type::F32 => Some("f32"),
+        Type::F64 => Some("f64"),
+        Type::Bool => Some("bool"),
+        Type::Char => Some("char"),
+        Type::Str => Some("str"),
+        Type::Bytes => Some("bytes"),
+        Type::Unit => Some("unit"),
+        _ => None,
+    }
+}
+
 fn reject(code: &'static str, message: impl Into<String>) -> Reject {
     Reject {
         code,
@@ -1240,6 +1265,13 @@ impl<'a> Emitter<'a> {
             self.emit_fn_proto(f);
         }
         self.emit_instantiation_protos();
+        // The generated renderers are prototypes before the code, like every
+        // other lifted definition: a renderer for a self-referential type calls
+        // its own prototype from inside its body.
+        for proto in self.show_protos.clone().lines() {
+            self.out.push_str(proto);
+            self.out.push('\n');
+        }
         for proto in self.task_protos.clone() {
             self.out.push_str(&proto);
             self.out.push('\n');
@@ -1285,13 +1317,18 @@ impl<'a> Emitter<'a> {
         self.emit_instantiations();
         let lifted = std::mem::take(&mut self.task_defs);
         self.out.push_str(&lifted);
+        let show_lifted = std::mem::take(&mut self.show_bodies);
+        self.out.push_str(&show_lifted);
 
         let code = std::mem::take(&mut self.out);
         // Phase 3: runtime header, complete typedefs, then prototypes, then the
         // code itself.
         self.out.push_str(RUNTIME_HEADER);
         self.out.push('\n');
-        self.out.push('\n');
+        // The generated aggregate renderers write to `stdout` directly, and the
+        // runtime header only declares the runtime entry points, so the module
+        // translation unit needs `<stdio.h>` itself.
+        self.out.push_str("#include <stdio.h>\n\n");
         // Forward declarations so call order does not matter.
         self.emit_typedefs_prototypes_and_code(&fns, &code);
     }
@@ -1325,12 +1362,14 @@ impl<'a> Emitter<'a> {
         self.emit_instantiations();
         let lifted = std::mem::take(&mut self.task_defs);
         self.out.push_str(&lifted);
+        let show_lifted = std::mem::take(&mut self.show_bodies);
+        self.out.push_str(&show_lifted);
 
         let code = std::mem::take(&mut self.out);
         // Phase 3: header, dep includes, typedefs, prototypes, then code.
         self.out.push_str(RUNTIME_HEADER);
         self.out.push('\n');
-        self.out.push('\n');
+        self.out.push_str("#include <stdio.h>\n\n");
         // Include headers for direct dependencies.
         for h in dep_headers {
             let _ = writeln!(self.out, "#include \"{h}\"");
@@ -3759,11 +3798,30 @@ impl<'a> Emitter<'a> {
             .join(", ")
     }
 
+    /// The type a `Some`/`Ok`/`Err` constructor should build.
+    ///
+    /// The expression's own type is not usable: `Some`/`Ok`/`Err` type their
+    /// payload against their argument only, so the *other* slot stays `Never`,
+    /// and `Never` has no C representation (`NS8099`). The expected type — the
+    /// declared return type of a `return Ok(...)`, the declared type of a `let`,
+    /// a parameter type — carries the real counterpart, so prefer it whenever it
+    /// is the same constructor shape.
+    fn constructor_type(
+        &self,
+        e: &Expr,
+        matches: fn(&Type) -> bool,
+        fallback: Type,
+    ) -> Type {
+        if let Some(expected) = &self.expected
+            && matches(expected)
+        {
+            return expected.clone();
+        }
+        self.type_of(e).cloned().unwrap_or(fallback)
+    }
+
     fn some_c(&mut self, args: &[Expr], e: &Expr) -> String {
-        let ty = self
-            .type_of(e)
-            .cloned()
-            .unwrap_or(Type::Option(Box::new(Type::I32)));
+        let ty = self.constructor_type(e, |t| matches!(t, Type::Option(_)), Type::Option(Box::new(Type::I32)));
         let inner = match &ty {
             Type::Option(t) => (**t).clone(),
             _ => Type::I32,
@@ -3771,34 +3829,44 @@ impl<'a> Emitter<'a> {
         let opt_c = self.tcx.c_type(&ty);
         let val = args
             .first()
-            .map(|a| self.expr(a))
+            .map(|a| self.expr_expecting(a, &inner))
             .unwrap_or_else(|| "(NS_Unit){0}".into());
         let _ = self.tcx.c_type(&inner);
         format!("({opt_c}){{ .some = true, .value = {val} }}")
     }
 
     fn ok_c(&mut self, args: &[Expr], e: &Expr) -> String {
-        let ty = self
-            .type_of(e)
-            .cloned()
-            .unwrap_or(Type::Result(Box::new(Type::Unit), Box::new(Type::Unit)));
+        let ty = self.constructor_type(
+            e,
+            |t| matches!(t, Type::Result(_, _)),
+            Type::Result(Box::new(Type::Unit), Box::new(Type::Unit)),
+        );
+        let inner = match &ty {
+            Type::Result(ok, _) => (**ok).clone(),
+            _ => Type::Unit,
+        };
         let res_c = self.tcx.c_type(&ty);
         let val = args
             .first()
-            .map(|a| self.expr(a))
+            .map(|a| self.expr_expecting(a, &inner))
             .unwrap_or_else(|| "(NS_Unit){0}".into());
         format!("({res_c}){{ .ok = true, .value = {val} }}")
     }
 
     fn err_c(&mut self, args: &[Expr], e: &Expr) -> String {
-        let ty = self
-            .type_of(e)
-            .cloned()
-            .unwrap_or(Type::Result(Box::new(Type::Unit), Box::new(Type::Unit)));
+        let ty = self.constructor_type(
+            e,
+            |t| matches!(t, Type::Result(_, _)),
+            Type::Result(Box::new(Type::Unit), Box::new(Type::Unit)),
+        );
+        let inner = match &ty {
+            Type::Result(_, error) => (**error).clone(),
+            _ => Type::Unit,
+        };
         let res_c = self.tcx.c_type(&ty);
         let val = args
             .first()
-            .map(|a| self.expr(a))
+            .map(|a| self.expr_expecting(a, &inner))
             .unwrap_or_else(|| "(NS_Unit){0}".into());
         format!("({res_c}){{ .ok = false, .error = {val} }}")
     }
@@ -4385,6 +4453,325 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Ensures a static renderer for `ty` that writes the same textual form the
+    /// JavaScript backend's `$render` produces, and returns its name.
+    ///
+    /// That contract is the shared observable surface across targets:
+    /// `[a, b]`, `{k: v}`, `(a, b)`, `Some(x)`/`None`, `Ok(x)`/`Err(e)`,
+    /// `Type { f: v }`, `Type(a, b)`, and `Enum.Variant(...)`. A value whose JS
+    /// rendering is not meaningful (a pointer, a channel or task handle)
+    /// returns `None` so the caller rejects with `NS8024` instead of emitting
+    /// divergent output — the spec forbids silent per-target difference.
+    fn show_fn(&mut self, ty: &Type) -> Option<String> {
+        if !self.supports_show(ty) {
+            return None;
+        }
+        let name = format!("astra_show_{}", self.tcx.ident(ty));
+        // `insert` returns false when the type already has a renderer.
+        if !self.show_seen.insert(name.clone()) {
+            return Some(name);
+        }
+        // The prototype is written before every body, so a self-referential
+        // type (`struct Node { next: Option<Node> }`) can call its own renderer.
+        let value_c = self.c_type(ty);
+        let _ = writeln!(self.show_protos, "static void {name}({value_c} value);");
+        let body = self.show_body(ty, &name, &value_c);
+        self.show_bodies.push_str(&body);
+        self.show_bodies.push('\n');
+        Some(name)
+    }
+
+    /// Whether `ty` and every type it contains have a rendering the JS backend
+    /// also produces.
+    fn supports_show(&self, ty: &Type) -> bool {
+        match ty {
+            Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::Usize
+            | Type::Isize
+            | Type::F32
+            | Type::F64
+            | Type::Bool
+            | Type::Char
+            | Type::Str
+            | Type::Bytes
+            | Type::Unit => true,
+            Type::Array(inner) | Type::Slice(inner) | Type::FixedArray(inner, _) => {
+                self.supports_show(inner)
+            }
+            Type::Option(inner) => self.supports_show(inner),
+            Type::Result(ok, error) => self.supports_show(ok) && self.supports_show(error),
+            Type::Map(key, value) => self.supports_show(key) && self.supports_show(value),
+            Type::Tuple(elements) => elements.iter().all(|e| self.supports_show(e)),
+            Type::Named(name, _) => match name.as_str() {
+                // A raw address and a shared handle have no JS counterpart that
+                // could render the same thing.
+                "Ptr" | "Region" | "Channel" | "Task" => false,
+                // Runtime-header error payloads: one `str` field at `_0`.
+                "SliceError" | "ParseIntError" | "OverflowError" | "ChannelError"
+                | "TaskError" => true,
+                _ => match self.tcx.env.shape(name) {
+                    Some(DeclShape::Struct(shape)) => {
+                        shape.fields.iter().all(|(_, t)| self.supports_show(t))
+                    }
+                    Some(DeclShape::Enum(shape)) => shape
+                        .variants
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .all(|t| self.supports_show(t)),
+                    None => false,
+                },
+            },
+            _ => false,
+        }
+    }
+
+    /// Emits the definition of one `astra_show_*` renderer, calling
+    /// [`show_fn`](Self::show_fn) for every nested type so the generated
+    /// definitions nest exactly the way the value nests.
+    fn show_body(&mut self, ty: &Type, name: &str, value_c: &str) -> String {
+        let mut b = String::new();
+        b.push_str(&format!("static void {name}({value_c} value) {{\n"));
+        match ty {
+            Type::Str => {
+                // `astra_print_str`, not the host shim's `static astra_write_str`:
+                // the module translation unit cannot call a function that is
+                // internal to the shim.
+                let _ = writeln!(b, "    astra_print_str(value);");
+            }
+            Type::Bool => {
+                let _ = writeln!(b, "    astra_print_bool(value);");
+            }
+            Type::Char => {
+                let _ = writeln!(b, "    astra_print_char(value);");
+            }
+            Type::Bytes => {
+                // `b"..."` with the same escapes as `$render` in the JS backend.
+                let _ = writeln!(b, r#"    fputs("b\"", stdout);"#);
+                let i = self.freshid("bi");
+                let _ = writeln!(b, "    for (size_t {i} = 0; {i} < value.len; {i} += 1) {{");
+                let _ = writeln!(b, "        uint8_t c = value.data[{i}];");
+                let _ = writeln!(b, r#"        if (c == 92) {{ fputs("\\", stdout); }}"#);
+                let _ = writeln!(b, r#"        else if (c == 34) {{ fputs("\"", stdout); }}"#);
+                let _ = writeln!(b, r#"        else if (c == 10) {{ fputs("\n", stdout); }}"#);
+                let _ = writeln!(b, r#"        else if (c == 13) {{ fputs("\r", stdout); }}"#);
+                let _ = writeln!(b, r#"        else if (c == 9) {{ fputs("\t", stdout); }}"#);
+                let _ = writeln!(b, "        else if (c >= 32 && c <= 126) {{ putchar((char)c); }}");
+                let _ = writeln!(b, r#"        else {{ printf("\\u{{%02x}}", c); }}"#);
+                let _ = writeln!(b, "    }}");
+                let _ = writeln!(b, r#"    fputs("\"", stdout);"#);
+            }
+            Type::Array(inner) | Type::Slice(inner) => {
+                let elem = self.show_fn(inner).unwrap_or_else(|| "astra_show_unit".into());
+                let elem_c = self.c_type(inner);
+                let size = format!("sizeof({elem_c})");
+                let _ = writeln!(b, r#"    fputs("[", stdout);"#);
+                let i = self.freshid("ai");
+                let _ = writeln!(b, "    for (size_t {i} = 0; {i} < value.len; {i} += 1) {{");
+                let _ = writeln!(b, r#"        if ({i} > 0) {{ fputs(", ", stdout); }}"#);
+                let _ = writeln!(
+                    b,
+                    "        {elem}(*({elem_c}*)astra_array_index(&value, {i}, {size}));"
+                );
+                let _ = writeln!(b, "    }}");
+                let _ = writeln!(b, r#"    fputs("]", stdout);"#);
+            }
+            Type::FixedArray(inner, n) => {
+                let elem = self.show_fn(inner).unwrap_or_else(|| "astra_show_unit".into());
+                let _ = writeln!(b, r#"    fputs("[", stdout);"#);
+                let i = self.freshid("ai");
+                let _ = writeln!(b, "    for (size_t {i} = 0; {i} < (size_t)({n}); {i} += 1) {{");
+                let _ = writeln!(b, r#"        if ({i} > 0) {{ fputs(", ", stdout); }}"#);
+                let _ = writeln!(b, "        {elem}(value._0[{i}]);");
+                let _ = writeln!(b, "    }}");
+                let _ = writeln!(b, r#"    fputs("]", stdout);"#);
+            }
+            Type::Map(key, value) => {
+                let key_show = self.show_fn(key).unwrap_or_else(|| "astra_show_unit".into());
+                let val_show = self.show_fn(value).unwrap_or_else(|| "astra_show_unit".into());
+                let key_c = self.c_type(key);
+                let val_c = self.c_type(value);
+                let _ = writeln!(b, r#"    fputs("{{", stdout);"#);
+                let i = self.freshid("mi");
+                let k = self.freshid("mk");
+                let _ = writeln!(b, "    for (size_t {i} = 0; {i} < value.len; {i} += 1) {{");
+                let _ = writeln!(b, r#"        if ({i} > 0) {{ fputs(", ", stdout); }}"#);
+                let _ = writeln!(
+                    b,
+                    "        void* {k} = astra_map_key_at(&value, {i});"
+                );
+                let _ = writeln!(b, "        {key_show}(*({key_c}*){k});");
+                let _ = writeln!(b, r#"        fputs(": ", stdout);"#);
+                let _ = writeln!(
+                    b,
+                    "        {val_show}(*({val_c}*)astra_map_get(&value, {k}));"
+                );
+                let _ = writeln!(b, "    }}");
+                let _ = writeln!(b, r#"    fputs("}}", stdout);"#);
+            }
+            Type::Tuple(elements) => {
+                let _ = writeln!(b, r#"    fputs("(", stdout);"#);
+                for (index, element) in elements.iter().enumerate() {
+                    let elem = self.show_fn(element).unwrap_or_else(|| "astra_show_unit".into());
+                    if index > 0 {
+                        let _ = writeln!(b, r#"    fputs(", ", stdout);"#);
+                    }
+                    let _ = writeln!(b, "    {elem}(value._{index});");
+                }
+                // A one-element tuple keeps its trailing comma, matching JS.
+                if elements.len() == 1 {
+                    let _ = writeln!(b, r#"    fputs(",)", stdout);"#);
+                } else {
+                    let _ = writeln!(b, r#"    fputs(")", stdout);"#);
+                }
+            }
+            Type::Option(inner) => {
+                let elem = self.show_fn(inner).unwrap_or_else(|| "astra_show_unit".into());
+                let _ = writeln!(b, "    if (value.some) {{");
+                let _ = writeln!(b, r#"        fputs("Some(", stdout);"#);
+                let _ = writeln!(b, "        {elem}(value.value);");
+                let _ = writeln!(b, r#"        fputs(")", stdout);"#);
+                let _ = writeln!(b, "    }} else {{");
+                let _ = writeln!(b, r#"        fputs("None", stdout);"#);
+                let _ = writeln!(b, "    }}");
+            }
+            Type::Result(ok, error) => {
+                let ok_show = self.show_fn(ok).unwrap_or_else(|| "astra_show_unit".into());
+                let err_show = self.show_fn(error).unwrap_or_else(|| "astra_show_unit".into());
+                let _ = writeln!(b, "    if (value.ok) {{");
+                let _ = writeln!(b, r#"        fputs("Ok(", stdout);"#);
+                let _ = writeln!(b, "        {ok_show}(value.value);");
+                let _ = writeln!(b, r#"        fputs(")", stdout);"#);
+                let _ = writeln!(b, "    }} else {{");
+                let _ = writeln!(b, r#"        fputs("Err(", stdout);"#);
+                let _ = writeln!(b, "        {err_show}(value.error);");
+                let _ = writeln!(b, r#"        fputs(")", stdout);"#);
+                let _ = writeln!(b, "    }}");
+            }
+            Type::Named(name, _) => {
+                if matches!(
+                    name.as_str(),
+                    "SliceError" | "ParseIntError" | "OverflowError" | "ChannelError" | "TaskError"
+                ) {
+                    // Runtime-header error payloads render as `Type(x)`.
+                    let _ = writeln!(b, r#"    fputs("{name}(", stdout);"#);
+                    let _ = writeln!(b, "    astra_show_Str(value._0);");
+                    let _ = writeln!(b, r#"    fputs(")", stdout);"#);
+                } else if let Some(shape) = self.tcx.env.shape(name).cloned() {
+                    match shape {
+                        DeclShape::Struct(struct_shape) if struct_shape.tuple => {
+                            let _ = writeln!(b, r#"    fputs("{name}(", stdout);"#);
+                            for (index, (_, field_ty)) in struct_shape.fields.iter().enumerate() {
+                                let elem = self
+                                    .show_fn(field_ty)
+                                    .unwrap_or_else(|| "astra_show_unit".into());
+                                if index > 0 {
+                                    let _ = writeln!(b, r#"    fputs(", ", stdout);"#);
+                                }
+                                let _ = writeln!(b, "    {elem}(value._{index});");
+                            }
+                            let _ = writeln!(b, r#"    fputs(")", stdout);"#);
+                        }
+                        DeclShape::Struct(struct_shape) => {
+                            let _ = writeln!(b, r#"    fputs("{name} {{ ", stdout);"#);
+                            for (index, (field_name, field_ty)) in
+                                struct_shape.fields.iter().enumerate()
+                            {
+                                let elem = self
+                                    .show_fn(field_ty)
+                                    .unwrap_or_else(|| "astra_show_unit".into());
+                                if index > 0 {
+                                    let _ = writeln!(b, r#"    fputs(", ", stdout);"#);
+                                }
+                                let _ = writeln!(
+                                    b,
+                                    r#"    fputs("{field_name}: ", stdout);"#
+                                );
+                                let _ = writeln!(b, "    {elem}(value.{});", field_c(field_name));
+                            }
+                            let _ = writeln!(b, r#"    fputs(" }}", stdout);"#);
+                        }
+                        DeclShape::Enum(enum_shape) => {
+                            let _ = writeln!(b, "    switch (value.tag) {{");
+                            for variant in &enum_shape.variants {
+                                let tag =
+                                    self.tcx.enum_tag(name, &variant.name).unwrap_or_else(|| "-1".into());
+                                if variant.fields.is_empty() {
+                                    let _ = writeln!(
+                                        b,
+                                        r#"        case {tag}: fputs("{name}.{}", stdout); break;"#,
+                                        variant.name
+                                    );
+                                } else {
+                                    // Braces are required: the case emits more
+                                    // than one statement.
+                                    let _ = writeln!(
+                                        b,
+                                        r#"        case {tag}: {{ fputs("{name}.{}(", stdout);"#,
+                                        variant.name
+                                    );
+                                    for (index, field_ty) in variant.fields.iter().enumerate() {
+                                        let elem =
+                                            self.show_fn(field_ty).unwrap_or_else(|| "astra_show_unit".into());
+                                        if index > 0 {
+                                            let _ = writeln!(b, r#"            fputs(", ", stdout);"#);
+                                        }
+                                        // A one-field variant stores its payload
+                                        // directly; a multi-field variant nests it
+                                        // in `_0..` (matching `root_exprs` in ty.rs).
+                                        let access = if variant.fields.len() == 1 {
+                                            format!("value.payload.{}", field_c(&variant.name))
+                                        } else {
+                                            format!(
+                                                "value.payload.{}._{index}",
+                                                field_c(&variant.name)
+                                            )
+                                        };
+                                        let _ = writeln!(b, "            {elem}({access});");
+                                    }
+                                    let _ = writeln!(
+                                        b,
+                                        r#"            fputs(")", stdout); break; }}"#
+                                    );
+                                }
+                            }
+                            let _ = writeln!(b, "        default: break;");
+                            let _ = writeln!(b, "    }}");
+                        }
+                    }
+                }
+            }
+            _ => {
+                // scalars: delegate to the runtime printers
+                let suffix = match ty {
+                    Type::I8 => "i8",
+                    Type::I16 => "i16",
+                    Type::I32 => "i32",
+                    Type::I64 => "i64",
+                    Type::U8 => "u8",
+                    Type::U16 => "u16",
+                    Type::U32 => "u32",
+                    Type::U64 => "u64",
+                    Type::Usize => "usize",
+                    Type::Isize => "isize",
+                    Type::F32 => "f32",
+                    Type::F64 => "f64",
+                    Type::Unit => "unit",
+                    _ => "unit",
+                };
+                let _ = writeln!(b, "    astra_print_{suffix}(value);");
+            }
+        }
+        b.push_str("}\n");
+        b
+    }
+
     fn print_c(&mut self, args: &[Expr], nl: bool) -> String {
         let Some(arg) = args.first() else {
             return if nl {
@@ -4394,35 +4781,36 @@ impl<'a> Emitter<'a> {
             };
         };
         let ty = self.type_of(arg).cloned().unwrap_or(Type::Unit);
+        // The scalar path stays a single runtime call: it is the common case and
+        // the tests pin its shape.
+        if let Some(suffix) = scalar_suffix(&ty) {
+            let val = self.expr(arg);
+            let kind = if nl { "println" } else { "print" };
+            return format!("astra_{kind}_{suffix}({val})");
+        }
+        // Aggregates go through the generated renderer, which writes to
+        // `stdout` directly, so the value is bound to a temporary first and the
+        // statement is lifted into the prelude where the rest of the
+        // expression's own prelude already lives.
         let val = self.expr(arg);
-        let suffix = match &ty {
-            Type::I8 => "i8",
-            Type::I16 => "i16",
-            Type::I32 => "i32",
-            Type::I64 => "i64",
-            Type::U8 => "u8",
-            Type::U16 => "u16",
-            Type::U32 => "u32",
-            Type::U64 => "u64",
-            Type::Usize => "usize",
-            Type::Isize => "isize",
-            Type::F32 => "f32",
-            Type::F64 => "f64",
-            Type::Bool => "bool",
-            Type::Char => "char",
-            Type::Str => "str",
-            Type::Bytes => "bytes",
-            Type::Unit => "unit",
-            _ => {
-                self.tcx.rejects.push(reject(
-                    "NS8024",
-                    "printing this value type is not supported by the C backend first slice",
-                ));
-                return "0".into();
-            }
+        let Some(renderer) = self.show_fn(&ty) else {
+            self.tcx.rejects.push(reject(
+                "NS8024",
+                "printing this value type is not supported by the C backend first slice",
+            ));
+            return "0".into();
         };
-        let kind = if nl { "println" } else { "print" };
-        format!("astra_{kind}_{suffix}({val})")
+        let value_c = self.c_type(&ty);
+        let tmp = self.freshid("pr");
+        let _ = writeln!(self.pre, "    {value_c} {tmp} = {val};");
+        let _ = writeln!(self.pre, "    {renderer}({tmp});");
+        // `pre` is flushed before the statement value, so returning the newline
+        // puts it after the rendered value. The `(void)` casts keep `-Wall` quiet.
+        if nl {
+            "(void)putchar('\\n')".into()
+        } else {
+            "(void)0".into()
+        }
     }
 
     fn assert_c(&mut self, args: &[Expr]) -> String {

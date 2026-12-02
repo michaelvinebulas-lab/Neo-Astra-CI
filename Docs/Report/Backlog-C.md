@@ -111,10 +111,38 @@ deliver. They are what make the emitted C actually C.
          literal stays a dynamic `[T]`. Documented checker behavior, worth stating
          in the public docs so it is not mistaken for a backend limitation.
 
-- [ ] **Print arbitrary value types.** **[verified]** `emit.rs:4365` rejects
-      any `println` argument that is not a primitive with `NS8024`. You cannot
-      debug-print a struct, enum, `Option`, or `Result`. This blocks ordinary
-      exploratory use.
+- [x] **Print arbitrary value types.** Implemented 2026-12-02. `print_c` keeps
+      the scalar fast path (one runtime call, tests pin its shape) and routes
+      aggregates through a generated per-type renderer `astra_show_*`, which
+      writes directly to `stdout`.
+      The renderers are generated in dependency order with prototypes before
+      bodies, so a self-referential type (`struct Node { next: Option<Node> }`)
+      can call its own renderer. Each type emits exactly one renderer
+      (`show_seen`), so nested values nest exactly the way the type nests.
+      The textual form matches the JavaScript backend's `$render`, which is the
+      shared observable contract every target must honour:
+      `[a, b]` · `[a, b]` for fixed-size · `{k: v}` · `(a, b)` · `Some(x)`,
+      `None` · `Ok(x)`, `Err(e)` · `Type { f: v }` · `Type(a, b)` ·
+      `Enum.Variant(x)` · `b"..."` with the same escapes. Values whose JS
+      rendering is not meaningful (`Ptr`, `Region`, `Channel`, `Task`) are still
+      rejected with `NS8024` rather than rendered differently per target.
+      Covered by `print_renders_aggregates_like_the_javascript_backend`, which
+      compiles and runs the emitted C and asserts all eleven printed forms.
+      *Files:* `crates/astra-codegen-c/src/emit.rs`, `tests/emit_c.rs`.
+
+      **Two product bugs found and fixed while building it** (recorded here
+      because they were not on this workstream's list):
+      1. `Some`/`Ok`/`Err` were typed from the expression alone, so the unslotted
+         payload stayed `Never` and `c_type` rejected it with `NS8099`. Any
+         `return Ok(x)` from a function declared `-> Result<T, E>` failed to
+         generate. Now the expected type (declared return type, `let` type,
+         parameter type) supplies the counterpart.
+      2. `ok_c`/`some_c` did not thread the expected element type into the
+         argument, so a nested constructor (`Ok(Some(3))`) lost its context.
+      3. Enum payload access used `_0` unconditionally; a one-field variant
+         stores its payload directly (matching `root_exprs` in `ty.rs`).
+      4. Aggregates took the `NS8099` path from `Type::Unknown` payloads before
+         the constructor fix above landed.
       *Files:* `crates/astra-codegen-c/src/emit.rs`.
 
 - [ ] **Tuple expressions whose type did not resolve to `Type::Tuple`.**

@@ -4693,3 +4693,73 @@ fn fixed_array_index_out_of_bounds_panics_like_a_dynamic_array() {
         "the panic should name the reason: {stderr}"
     );
 }
+
+#[test]
+fn print_renders_aggregates_like_the_javascript_backend() {
+    // I.2: structs, enums, options, results, maps, tuples, arrays, and fixed
+    // arrays all render. The format matches `$render` in the JS backend, which
+    // is the shared observable contract: values must print identically on every
+    // target or the conformance corpus could not be shared.
+    let src = "module app.show\n\
+         struct Point { x: i32, y: i32 }\n\
+         struct Wrapper(i32, i32)\n\
+         enum Status { Pending, Active(reason: str) }\n\
+         fn make_result() -> Result<i32, str> { return Ok(9) }\n\
+         pub fn main() -> i32 {\n\
+         \x20   let p = Point { x: 1, y: 2 }\n\
+         \x20   println(p)\n\
+         \x20   let w = Wrapper(7, 8)\n\
+         \x20   println(w)\n\
+         \x20   let s = Status.Active(\"live\")\n\
+         \x20   println(s)\n\
+         \x20   let s2 = Status.Pending\n\
+         \x20   println(s2)\n\
+         \x20   let nums = [1, 2, 3]\n\
+         \x20   println(nums)\n\
+         \x20   let fixed: [i32; 2] = [4, 5]\n\
+         \x20   println(fixed)\n\
+         \x20   let scores = {\"a\": 1}\n\
+         \x20   println(scores)\n\
+         \x20   let some = Some(3)\n\
+         \x20   println(some)\n\
+         \x20   let none: Option<i32> = None\n\
+         \x20   println(none)\n\
+         \x20   let ok = make_result()\n\
+         \x20   println(ok)\n\
+         \x20   return 0\n\
+         }\n";
+    let c_source = compile_and_emit(src);
+    assert!(
+        c_source.contains("static void astra_show_Point(NS_Point value)"),
+        "struct renderer missing:\n{c_source}"
+    );
+    assert_clang_ok(&c_source);
+    let Some((ok, stdout, stderr)) = hosted_build_and_run(&c_source) else {
+        return;
+    };
+    assert!(ok, "execution failed:\nstderr:\n{stderr}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        vec![
+            "Point { x: 1, y: 2 }",
+            "Wrapper(7, 8)",
+            "Status.Active(live)",
+            "Status.Pending",
+            "[1, 2, 3]",
+            "[4, 5]",
+            "{a: 1}",
+            "Some(3)",
+            "None",
+            "Ok(9)",
+        ],
+        "rendered output does not match the JS $render contract:\n{stdout}"
+    );
+}
+
+
+
+
+
+
+
+
