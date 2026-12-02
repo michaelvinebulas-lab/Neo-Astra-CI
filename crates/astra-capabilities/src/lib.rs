@@ -25,6 +25,10 @@ pub const MODE_REQUIREMENT: &str = "NS5001";
 pub const MODE_WIDENING: &str = "NS5002";
 /// A capability tag requires a mode that is not currently available.
 pub const CAPABILITY_REQUIREMENT: &str = "NS5003";
+/// A capability tag is not a built-in and is not declared in the manifest.
+pub const UNKNOWN_CAPABILITY_TAG: &str = "NS5010";
+/// A built-in capability tag used a non-canonical case variant.
+pub const BUILTIN_CAPABILITY_CASE: &str = "NS5011";
 
 /// Why a mode requirement exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

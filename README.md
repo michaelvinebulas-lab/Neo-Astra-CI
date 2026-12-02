@@ -9,6 +9,7 @@ targets. Source files use `.ns`; the CLI is `astra`.
 - [`Docs/spec-v0.2.md`](Docs/spec-v0.2.md) - normative edition 0.2 contract
 - [`Docs/spec-v0.3.md`](Docs/spec-v0.3.md) - planned edition 0.3 engine features (1.8)
 - [`Docs/Report/Engine-1.8.md`](Docs/Report/Engine-1.8.md) - engine feature design and staging
+- [`Docs/Report/Backend-Capability-Matrix.md`](Docs/Report/Backend-Capability-Matrix.md) - backend capability matrix and gap closure report
 - [`Docs/syntax-legend.md`](Docs/syntax-legend.md) - plain-language syntax and operator reference
 - [`Docs/install.md`](Docs/install.md) - install, run, and upgrade instructions
 - [`Docs/state.md`](Docs/state.md) - status, queue, and decisions

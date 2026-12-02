@@ -66,9 +66,8 @@ impl Mode {
         match tag {
             "console" | "args" | "time" | "env" => Some(Self::App),
             "dom" | "fetch" | "worker" | "storage" | "websocket" => Some(Self::Web),
-            "fs" | "net" | "process" | "ffi" | "thread" | "ptr" | "memory" | "os" => {
-                Some(Self::System)
-            }
+            "fs" | "net" | "process" | "ffi" | "thread" | "ptr" | "memory" | "os" | "io"
+            | "table" | "jni" | "wasi" | "host" => Some(Self::System),
             _ => None,
         }
     }

@@ -1,6 +1,6 @@
 # PV-02 evidence report
 
-Generated: 2026-12-01T18:19:02.519Z
+Generated: 2026-12-01T18:37:15.976Z
 Fixture: `conformance/vision/pv02/` (`lib/util.ns`, `web/`, `system/`, `widen/`).
 Command surface: `astra check <dir> --json` (which calls `check_project`), `astra explain <dir> --json`, and `astra build <dir> --target js`.
 
