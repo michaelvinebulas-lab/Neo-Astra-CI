@@ -182,16 +182,20 @@ implementation.
 
 **What it has.** Fixed-width ints, `string`, `[]byte`, `[]T`, ordered-map
 wrapper, tuple structs, `Option`/`Result`, foreign modules via cgo (scalar C
-types only), panic/recover, goroutine/channel lowering (documented), and
-emitted Go that compiles with `go build`.
+types only), panic/recover, goroutine/channel lowering (documented), `str`
+iteration and constructor/variant patterns, and emitted Go that compiles with
+`go build`.
 
 **What it lacks versus C.**
 
-1. Fallible calls are rejected entirely â€” no multi-value `(T, error)` lowering.
-   No `?` propagation in emitted Go.
-2. Non-literal patterns are rejected (`NS8021`).
-3. Map iteration is rejected (`NS8021`) because Go's hash order differs from
-   the language's insertion order.
+1. ~~Fallible calls are rejected entirely~~ **Closed:** `expr!` / `expr?` hoists
+   the call into statements that destructure the `(value, error)` pair and
+   return early, so `?` propagation is emitted. An unpropagated effect call is
+   still rejected with `NS8021`, because it cannot be a Go single value.
+2. Non-literal patterns: constructor/variant patterns now lower, but tuple
+   patterns are still rejected (`NS8021`).
+3. Map iteration is still rejected (`NS8021`): Go's native map is hash-ordered,
+   so insertion order requires an ordered-map representation (still open).
 4. Only tuple arities 2 and 3 have helpers.
 5. `export` and `@export_as` are rejected.
 6. Cross-module imports are unsupported.
@@ -205,8 +209,8 @@ emitted Go that compiles with `go build`.
 12. NoPM `go:` adapter and goroutine/channel lowering are follow-up work.
 13. Not wired into `astra build`.
 
-**Effort to close.** High. The fallible-call lowering and insertion-ordered map
-representation are the biggest blockers.
+**Effort to close.** Medium. The insertion-ordered map representation is now the
+biggest blocker, followed by cross-module imports and cgo widening.
 
 ### 4.5 Lua
 
@@ -332,8 +336,9 @@ on the critical path for 1.7/1.8.
 6. **Manual memory.** Only C supports it. Rust/Go/Lua/Ruby/Java/Wasm all reject
    it. This is a design decision for memory-safe targets, but it must be
    documented as intentional, not a gap.
-7. **Error effects.** Only C and Rust lower `! E` effects fully. Go rejects
-   fallible calls; Lua/Ruby/Java lower them partially or via tagged wrappers.
+7. **Error effects.** C, Rust, and Go lower `! E` effects fully (Go via
+   `expr!` / `expr?` destructuring of a `(value, error)` pair). Lua/Ruby/Java
+   lower them partially or via tagged wrappers.
 8. **`@export_as` and C ABI.** Only C has a stable C ABI export story. Rust
    has `extern "C"` foreign calls but no `@export_as`. Others have none.
 9. **Web Workers.** Staged for all targets.
@@ -350,10 +355,11 @@ on the critical path for 1.7/1.8.
    the Rust implementation pattern.
 3. Add a shared conformance runner for all 1.4 surfaces so gap ledgers cannot
    rot. Reuse the Rust runner as the template.
-4. Fix Go's fallible-call lowering: implement `(T, error)` multi-value returns
-   and `?` propagation. Without this, Go cannot compile any function that
-   declares an error effect.
-5. Fix Go's insertion-ordered map representation so map iteration works.
+4. ~~Fix Go's fallible-call lowering~~ **Done** (`04f7484`): `expr!` / `expr?`
+   hoists the `(value, error)` destructure and returns early, with a real
+   `go build` + stdin round-trip test.
+5. Fix Go's insertion-ordered map representation so map iteration works. This
+   is now the largest Go blocker.
 6. Add `NS8030`/`NS8031` and other gap codes to the ledger as they are
    consumed (already in `plannedCodes`).
 
@@ -437,7 +443,7 @@ Each closed gap must ship with:
 
 The C backend is the only production-grade backend. JavaScript and TypeScript
 are mature managed backends. Rust is the most complete 1.4 surface. Go is
-usable but missing fallible calls and map iteration. Lua, Ruby, and Java are
+usable and now lowering fallible calls; map iteration is still the open blocker. Lua, Ruby, and Java are
 managed-subset emitters with embedded runtimes. Wasm and machine code are
 early scaffolding.
 
@@ -565,26 +571,26 @@ that claims support. Per-backend results:
 
 Codes that are specifically about backend limitations:
 
-- `NS8001` — backend/target does not support the construct (general).
-- `NS8002` — malformed backend request/response.
-- `NS8003` — manual memory not supported by JS/TS.
-- `NS8011` — historical: `spawn` unsupported by C first slice.
-- `NS8012` — historical: `@memory:manual` unsupported by C managed subset.
-- `NS8017` — calling this callee unsupported by C first slice.
-- `NS8018` — generic function requires monomorphization.
-- `NS8019` — imports not supported by C first slice.
-- `NS8020` — C member error: undeclared enum, argument-less variant, missing field.
-- `NS8021` — C `for`-loop iteration limited to arrays/maps/bytes.
-- `NS8022` — fixed-size arrays not supported by C first slice.
-- `NS8024` — printing this value type not supported by C first slice.
-- `NS8025` — tuple type unavailable for this tuple expression in C.
-- `NS8030` — cross-module generic call unsupported by C backend (planned).
-- `NS8031` — duplicate script export symbol (planned).
-- `NS8099` — `Never` as a stored type (C cannot emit).
-- `NV0001` — manual memory unsupported by Nova.
-- `NV0003` — unsupported runtime feature or host adapter (Nova).
-- `NV0008` — foreign script requires a production target (Nova).
-- `NS8100` — machine-code backend unsupported construct (planned).
+- `NS8001` ï¿½ backend/target does not support the construct (general).
+- `NS8002` ï¿½ malformed backend request/response.
+- `NS8003` ï¿½ manual memory not supported by JS/TS.
+- `NS8011` ï¿½ historical: `spawn` unsupported by C first slice.
+- `NS8012` ï¿½ historical: `@memory:manual` unsupported by C managed subset.
+- `NS8017` ï¿½ calling this callee unsupported by C first slice.
+- `NS8018` ï¿½ generic function requires monomorphization.
+- `NS8019` ï¿½ imports not supported by C first slice.
+- `NS8020` ï¿½ C member error: undeclared enum, argument-less variant, missing field.
+- `NS8021` ï¿½ C `for`-loop iteration limited to arrays/maps/bytes.
+- `NS8022` ï¿½ fixed-size arrays not supported by C first slice.
+- `NS8024` ï¿½ printing this value type not supported by C first slice.
+- `NS8025` ï¿½ tuple type unavailable for this tuple expression in C.
+- `NS8030` ï¿½ cross-module generic call unsupported by C backend (planned).
+- `NS8031` ï¿½ duplicate script export symbol (planned).
+- `NS8099` ï¿½ `Never` as a stored type (C cannot emit).
+- `NV0001` ï¿½ manual memory unsupported by Nova.
+- `NV0003` ï¿½ unsupported runtime feature or host adapter (Nova).
+- `NV0008` ï¿½ foreign script requires a production target (Nova).
+- `NS8100` ï¿½ machine-code backend unsupported construct (planned).
 
 ## 13. Toolchain and package adapter status
 
@@ -600,22 +606,22 @@ Codes that are specifically about backend limitations:
 | WebAssembly | Not resolved | N/A | No |
 | Machine code | N/A (no toolchain) | N/A | No |
 
-## 14. Appendix A — full gap ledger
+## 14. Appendix A ï¿½ full gap ledger
 
 | ID | Backend | Gap | Status | Target release |
 |---|---|---|---|---|
-| G-01 | JS/TS | Manual memory and regions | By design | — |
-| G-02 | JS/TS | Raw pointers | By design | — |
-| G-03 | JS/TS | Native FFI / static libs | By design | — |
+| G-01 | JS/TS | Manual memory and regions | By design | ï¿½ |
+| G-02 | JS/TS | Raw pointers | By design | ï¿½ |
+| G-03 | JS/TS | Native FFI / static libs | By design | ï¿½ |
 | G-04 | JS/TS | OS-thread tasks | Staged (Web Workers) | 1.7+ |
 | G-05 | JS/TS | Web Workers codegen | Staged | 1.7+ |
-| G-06 | Nova | Manual memory | By design (dev runtime) | — |
-| G-07 | Nova | Production scripts | By design | — |
+| G-06 | Nova | Manual memory | By design (dev runtime) | ï¿½ |
+| G-07 | Nova | Production scripts | By design | ï¿½ |
 | G-08 | Nova | Some runtime features | Partial | 1.5 |
 | G-09 | Rust | Cross-module imports | Open | 1.5 |
 | G-10 | Rust | Inline scripts | Open | 1.5 |
 | G-11 | Rust | Task/Channel | Open | 1.5 |
-| G-12 | Rust | Ptr/Region/manual memory | By design (Rust owns allocs) | — |
+| G-12 | Rust | Ptr/Region/manual memory | By design (Rust owns allocs) | ï¿½ |
 | G-13 | Rust | Multi-error effects | Open | 1.5 |
 | G-14 | Rust | Function types/pointers | Open | 1.5 |
 | G-15 | Rust | `defer` | Open | 1.5 |
@@ -636,18 +642,18 @@ Codes that are specifically about backend limitations:
 | G-30 | Go | Cross-module imports | Open | 1.7 |
 | G-31 | Go | Generic instantiations | Open | 1.7 |
 | G-32 | Go | cgo non-scalar types | Open | 1.7 |
-| G-33 | Go | Manual memory | By design | — |
+| G-33 | Go | Manual memory | By design | ï¿½ |
 | G-34 | Go | Task/Channel runtime | Open | 1.7 |
 | G-35 | Go | NoPM `go:` adapter | Follow-up | 1.7 |
 | G-36 | Go | CLI build integration | Open | 1.7 |
-| G-37 | Lua | Manual memory | By design | — |
+| G-37 | Lua | Manual memory | By design | ï¿½ |
 | G-38 | Lua | Task/Channel | Open | 1.7 |
 | G-39 | Lua | `defer` | Open | 1.7 |
 | G-40 | Lua | Function types/pointers | Open | 1.7 |
 | G-41 | Lua | Native FFI (only `require`) | Open | 1.7 |
 | G-42 | Lua | `luarocks:` adapter | Follow-up | 1.7 |
 | G-43 | Lua | CLI build integration | Open | 1.7 |
-| G-44 | Ruby | Manual memory | By design | — |
+| G-44 | Ruby | Manual memory | By design | ï¿½ |
 | G-45 | Ruby | Task/Channel (Fiber/Thread) | Open | 1.7 |
 | G-46 | Ruby | Native FFI (raising stub) | Open | 1.7 |
 | G-47 | Ruby | `@export_as` / gem emission | Open | 1.7 |
@@ -655,7 +661,7 @@ Codes that are specifically about backend limitations:
 | G-49 | Ruby | Function types/pointers | Open | 1.7 |
 | G-50 | Ruby | `gem:` adapter | Follow-up | 1.7 |
 | G-51 | Ruby | CLI build integration | Open | 1.7 |
-| G-52 | Java | Manual memory | By design | — |
+| G-52 | Java | Manual memory | By design | ï¿½ |
 | G-53 | Java | Task/Channel | Open | 1.7 |
 | G-54 | Java | JNI marshalling | Open | 1.7 |
 | G-55 | Java | `@export_as` | Open | 1.7 |
@@ -664,7 +670,7 @@ Codes that are specifically about backend limitations:
 | G-58 | Java | `maven:` adapter | Follow-up | 1.7 |
 | G-59 | Java | CLI build integration | Open | 1.7 |
 | G-60 | Wasm | `.wasm` binary (no toolchain) | Open | 1.7+ |
-| G-61 | Wasm | Manual memory | By design | — |
+| G-61 | Wasm | Manual memory | By design | ï¿½ |
 | G-62 | Wasm | FFI (only wasm-import) | Open | 1.7+ |
 | G-63 | Wasm | Threads/tasks | Staged (Web Workers) | 1.7+ |
 | G-64 | Wasm | `@export_as` C ABI | Open | 1.7+ |
@@ -686,7 +692,7 @@ Codes that are specifically about backend limitations:
 | G-80 | All | Python/C++/ASM targets | Planned | 1.7 |
 | G-81 | All | `@script:python/wasm/java` | Planned | 1.7 |
 
-## 15. Appendix B — roadmap integration
+## 15. Appendix B ï¿½ roadmap integration
 
 | Gap group | Roadmap entry | Status |
 |---|---|---|
@@ -700,7 +706,7 @@ Codes that are specifically about backend limitations:
 
 The C backend is the only production-grade backend. JavaScript and TypeScript
 are mature managed backends. Rust is the most complete 1.4 surface. Go is
-usable but missing fallible calls and map iteration. Lua, Ruby, and Java are
+usable and now lowering fallible calls; map iteration is still the open blocker. Lua, Ruby, and Java are
 managed-subset emitters with embedded runtimes. Wasm and machine code are
 early scaffolding.
 
